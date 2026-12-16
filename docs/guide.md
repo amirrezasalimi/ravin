@@ -1,19 +1,23 @@
 # Ravin guide
 
+Ravin connects to coding agents through the Agent Client Protocol (ACP). OpenCode is the first supported agent. The available controls depend on the capabilities of the selected agent and its adapter.
+
 ## Releases
 
 Push a new `vMAJOR.MINOR.PATCH` tag on a committed revision (for example, `git tag v0.2.0` then `git push origin v0.2.0`). GitHub Actions passes that version to MyGo and publishes a GitHub Release with the macOS universal DMG, Windows x64 installer, Linux x86-64 packages, and `SHA256SUMS` after all three builds succeed.
 
 Upgrading from Veyr? Ravin uses `~/.config/veyr` if `~/.config/ravin` does not exist. Existing Lua scripts and session links keep working. For external MCP clients, update the executable path to `ravin` and keep the `-mcp` argument.
 
-Native macOS desktop client for OpenCode ACP. Requires Go with toolchain auto-selection, Xcode command line tools, Homebrew LuaJIT (`brew install luajit`), and an authenticated `opencode` on PATH. Run `mygo dev .` for live development. LuaJIT loads dynamically without cgo.
+## Build on macOS
+
+Install Go with toolchain auto-selection, Xcode command line tools, and Homebrew LuaJIT (`brew install luajit`). To use OpenCode, authenticate the `opencode` CLI and make sure it is on your `PATH`. Run `mygo dev .` for live development. LuaJIT loads dynamically without cgo.
 
 ```sh
 go build -o build/ravin .
 ./build/ravin /absolute/path/to/project
 ```
 
-Ravin restores the active tab, tab order, project directories, sidebar filter, pins and harness from `~/.config/ravin/preferences.json`. Launching with a directory selects that project. Each chat reconnects when selected; its saved agent mode, model and reasoning effort are checked against live ACP options. Explicit choices become defaults for new chats. Transcripts stay with OpenCode. Unsent drafts are in memory.
+Ravin restores the active tab, tab order, project directories, sidebar filter, pins and harness from `~/.config/ravin/preferences.json`. Launching with a directory selects that project. Each chat reconnects when selected; its saved agent mode, model and reasoning effort are checked against live ACP options. Explicit choices become defaults for new chats. Transcripts stay with the selected agent. Unsent drafts are in memory.
 
 Persian and Arabic text in chat, Markdown and the composer uses the bundled [Vazir v30.1.0](https://github.com/rastikerdar/vazirmatn/tree/v30.1.0) Without Latin fonts ([SIL Open Font License](../internal/desktop/fonts/OFL.txt)).
 
@@ -53,7 +57,7 @@ Hover a sidebar session for details and its archive button. The archive icon in 
 
 Sections, sleep deadlines and pins are workspace preferences. OpenCode owns titles, archive state and deletion; the confirmation includes child sessions.
 
-OpenCode is the only registered adapter (`./build/ravin -agent opencode`). Its [Lua module](../internal/plugins/lua/harnesses/opencode.lua) loads project models and context limits from `/api/model`, falling back to `opencode models`. Choosing a model creates a session and validates the ID against live ACP options. If preloading is unavailable, the picker creates a session to discover those options. Changing models can replace the available reasoning choices.
+Use `-agent <id>` to select a registered ACP adapter. The first bundled adapter is OpenCode (`./build/ravin -agent opencode`). Its [Lua module](../internal/plugins/lua/harnesses/opencode.lua) loads project models and context limits from `/api/model`, falling back to `opencode models`. Choosing a model creates a session and validates the ID against live ACP options. If preloading is unavailable, the picker creates a session to discover those options. Changing models can replace the available reasoning choices.
 
 Type `/` to browse the agent's advertised commands and skills. In a blank tab this starts an ACP session for command discovery. Click a suggestion or use ↑/↓ and Tab, then add arguments and submit. Escape dismisses suggestions. Ravin sends the slash prompt to the agent as text.
 

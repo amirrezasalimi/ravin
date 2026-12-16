@@ -1,12 +1,12 @@
 # Ravin
 
-A native desktop client for [OpenCode](https://opencode.ai), built with Go, [MyGo](https://github.com/egoist/mygo), and LuaJIT.
+Ravin is a native desktop client for coding agents built around the [Agent Client Protocol (ACP)](https://agentclientprotocol.com/). [OpenCode](https://opencode.ai) is the first supported agent.
 
-Work across project tabs, read streaming Markdown, inspect tool calls, and open a terminal beside your chat. Extend the interface with Lua plugins or expose tools over MCP. OpenCode manages sessions and conversation history.
+Work across project tabs, read streaming Markdown, inspect tool calls, and open a terminal beside your chat. Extend the interface with Lua plugins or expose tools over MCP. Your agent manages sessions and conversation history.
 
 ## Install
 
-[GitHub Releases](https://github.com/amirrezasalimi/ravin/releases) hosts versioned builds and SHA-256 checksums. All platforms require an authenticated `opencode` CLI on your `PATH`.
+Download a build and its SHA-256 checksum from [GitHub Releases](https://github.com/amirrezasalimi/ravin/releases). To use the OpenCode adapter, install and authenticate the `opencode` CLI and put it on your `PATH`.
 
 - **macOS** (Apple Silicon and Intel): install LuaJIT with `brew install luajit`, then open the ad-hoc signed DMG.
 - **Linux** (x86-64): install the LuaJIT runtime (`libluajit-5.1.so.2`) and use the `.deb`, `.rpm`, or `.tar.gz`.
@@ -14,7 +14,7 @@ Work across project tabs, read streaming Markdown, inspect tool calls, and open 
 
 ## Run from source on macOS
 
-Install Go, Xcode Command Line Tools, and an authenticated `opencode` CLI on your `PATH`. Then run:
+Install Go and Xcode Command Line Tools. Then run:
 
 ```sh
 brew install luajit
