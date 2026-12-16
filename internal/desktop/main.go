@@ -1,0 +1,136 @@
+//go:build !preview
+
+package desktop
+
+import (
+	"context"
+	"flag"
+	"log"
+	"os"
+	"path/filepath"
+	"runtime"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+
+	"ravin/internal/acp"
+	"ravin/internal/bridge"
+	"ravin/internal/plugins"
+)
+
+func Run() {
+	relay := flag.Bool("mcp", false, "connect an MCP stdio client to the running desktop")
+	key := flag.String("agent", acp.Default, "registered ACP provider")
+	safe := flag.Bool("safe-mode", false, "start with bundled UI only")
+	flag.Parse()
+	if *relay {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err = bridge.Relay(plugins.ConfigDir(home), flag.Arg(0)); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	s, err := plugins.New()
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err = acp.Register(s); err != nil {
+		log.Fatal(err)
+	}
+	spec, ok := acp.Providers[*key]
+	if !ok {
+		log.Fatalf("unknown ACP provider: %s", *key)
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		log.Fatal(err)
+	}
+	link := isSessionLink(flag.Arg(0))
+	if flag.NArg() > 0 && !link {
+		cwd, err = filepath.Abs(flag.Arg(0))
+		if err != nil {
+			log.Fatal(err)
+		}
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		log.Fatal(err)
+	}
+	dir := filepath.Join(plugins.ConfigDir(home), "plugins")
+	if err = os.MkdirAll(dir, 0700); err != nil {
+		log.Fatal(err)
+	}
+	a := &app{lua: s, connection: &connection{key: *key, name: spec.Name, cwd: cwd}, sky: sky(), connections: make(map[string]*connection)}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	a.ctx = ctx
+	a.setup(filepath.Dir(dir))
+	a.launchDir = cwd
+	a.explicitDir = flag.NArg() > 0 && !link
+	if link {
+		a.sessionLink = flag.Arg(0)
+	}
+	mygo.App.OnOpenURL(func(raw string) {
+		if isSessionLink(raw) {
+			if a.update == nil {
+				a.sessionLink = raw
+			} else {
+				a.update(func() { a.sessionLink = raw })
+			}
+		}
+	})
+	explicitAgent := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "agent" {
+			explicitAgent = true
+		}
+	})
+	if saved, ok := acp.Providers[a.saved.Provider]; ok && !explicitAgent {
+		*key = a.saved.Provider
+		a.key, a.name = *key, saved.Name
+	}
+	mygo.App.WhenReady(func() {
+		w := mygo.NewWindow(mygo.WindowOptions{Title: "Ravin", Width: 1150, Height: 790, MinWidth: 680, MinHeight: 560, Vibrancy: mygo.VibrancyUnderWindow, TitleBarStyle: mygo.TitleBarHiddenInset, TrafficLightPosition: &mygo.Point{X: 12, Y: 13}, TitleBarHeight: 40, StateKey: "main", Content: ui.View(a.view)})
+		a.update = w.Update
+		if runtime.GOOS == "darwin" {
+			// Native Close Window and Reload consume ⌘W and ⌘R before the view.
+			mygo.App.SetMenu(mygo.NewMenu([]*mygo.MenuItem{
+				{Role: mygo.RoleAppMenu},
+				{Label: "File", Submenu: []*mygo.MenuItem{
+					{Label: "New Chat", Accelerator: "Cmd+N", Click: func(*mygo.MenuItem, *mygo.Window) { w.Update(a.newTab) }},
+					{Label: "Close Tab", Accelerator: "Cmd+W", Click: func(*mygo.MenuItem, *mygo.Window) {
+						w.Update(func() { a.closeTab(a.current) })
+					}},
+				}},
+				{Role: mygo.RoleEditMenu},
+				{Label: "View", Submenu: []*mygo.MenuItem{
+					{Role: mygo.RoleResetZoom}, {Role: mygo.RoleZoomIn}, {Role: mygo.RoleZoomOut},
+					mygo.Separator(), {Role: mygo.RoleToggleFullScreen},
+				}},
+				{Role: mygo.RoleWindowMenu},
+			}))
+		}
+		w.OnClosed(func() {
+			if a.workspaceDirty || !a.saveAt.IsZero() {
+				a.savePrefs()
+			}
+			a.hook("unload", "")
+			cancel()
+			a.lua.Close()
+		})
+		if !*safe {
+			a.bridge, err = bridge.Start(ctx, a.configDir, a.reviewPlugin, a.controlACP)
+			if err != nil {
+				a.scriptError = err.Error()
+			}
+			go plugins.Watch(ctx, dir, func(s *plugins.Runtime, err error) { w.Update(func() { a.reload(s, err) }) })
+		}
+		a.connect(*key)
+	})
+	if err = mygo.App.Run(); err != nil {
+		log.Fatal(err)
+	}
+}

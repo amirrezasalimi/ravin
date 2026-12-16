@@ -1,0 +1,8 @@
+{
+  "id": "review-desk",
+  "api": 1,
+  "version": "1.0.0",
+  "author": "Ravin",
+  "origin": "Bundled example",
+  "permissions": ["settings", "tools"]
+}

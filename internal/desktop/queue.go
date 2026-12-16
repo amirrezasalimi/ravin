@@ -1,0 +1,194 @@
+package desktop
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"ravin/internal/acp"
+	"ravin/internal/plugins"
+)
+
+// All turn fields are accessed on the UI thread. Never let a delayed cancel
+// or steer reach a subsequent prompt.
+type activeTurn struct {
+	done, stopped, pending bool
+	err                    error
+}
+
+func (a *app) finishTurn() {
+	t := a.turn
+	if t == nil || !t.done || t.pending {
+		return
+	}
+	a.turn = nil
+	a.busy = false
+	a.permissions = nil
+	switch {
+	case t.stopped || t.err == context.Canceled:
+		a.queueDo("stopped")
+	case t.err != nil:
+		a.problem = t.err.Error()
+		a.queueDo("failed")
+	default:
+		a.queueDo("finish")
+	}
+}
+
+func (a *app) queueMode() string {
+	if a.opts.Queue == "" {
+		return "Queue"
+	}
+	return a.opts.Queue
+}
+
+type queueCommand struct {
+	Op    string          `json:"op"`
+	ID    int             `json:"id,omitempty"`
+	Value json.RawMessage `json:"value,omitempty"`
+}
+
+type queueDraft struct {
+	Text  string      `json:"text"`
+	Chips []draftChip `json:"chips,omitempty"`
+	Start int         `json:"start,omitempty"`
+	End   int         `json:"end,omitempty"`
+}
+
+func (a *app) transferQueue(next *plugins.Runtime) error {
+	raw, err := a.lua.Run(`return ravin.queueSnapshot(...)`, "queue export", "")
+	if err == nil {
+		_, err = next.Run(`ravin.queueSnapshot(...)`, "queue import", raw)
+	}
+	return err
+}
+
+func (a *app) closeQueue(id string) {
+	if id == "" {
+		return
+	}
+	raw, _ := json.Marshal(props{"op": "close", "provider": a.key, "session": id})
+	if _, err := a.lua.Run(`ravin.queueEvent(...)`, "queue close", string(raw)); err != nil {
+		a.scriptError = err.Error()
+	}
+}
+
+func (a *app) queueDo(op string) {
+	if err := a.queueEvent(queueCommand{Op: op}); err != nil {
+		a.scriptError = err.Error()
+	}
+}
+
+func (a *app) queueEvent(cmd queueCommand) error {
+	tab := &a.tabs[a.current]
+	if tab.kind != "" || a.sid == "" {
+		return fmt.Errorf("queue needs an active chat")
+	}
+	if cmd.Op == "add" {
+		if a.queueMode() == "Off" {
+			return fmt.Errorf("queue disabled")
+		}
+		var d queueDraft
+		if err := json.Unmarshal(cmd.Value, &d); err != nil {
+			return err
+		}
+		var check chatTab
+		for _, chip := range d.Chips {
+			if err := check.addChip(chip); err != nil {
+				return err
+			}
+		}
+	}
+	ready := a.h != nil && a.turns == nil && (tab.pages == nil || tab.pages.ready && tab.pages.loaded)
+	steer, canSteer := a.h.(acp.Steerer)
+	if (cmd.Op == "interrupt" || cmd.Op == "steer" || cmd.Op == "submit") && a.turn != nil && (a.turn.pending || a.turn.stopped) {
+		return nil
+	}
+	event := props{
+		"op": cmd.Op, "value": cmd.Value,
+		"provider": a.key, "session": a.sid, "mode": a.queueMode(), "ready": ready,
+		"busy": a.busy, "asking": a.asking, "canSteer": canSteer,
+		"draft": queueDraft{a.draft, tab.chips, tab.selectionStart, tab.selectionEnd},
+	}
+	if cmd.ID > 0 {
+		event["id"] = cmd.ID
+	}
+	raw, err := json.Marshal(event)
+	if err != nil {
+		return err
+	}
+	result, err := a.lua.Run(`return ravin.queueEvent(...)`, "queue", string(raw))
+	if err != nil {
+		return err
+	}
+	var effect struct {
+		Draft, Deliver, Steer *queueDraft
+		Interrupt             bool
+		Notice                string
+	}
+	if err = json.Unmarshal([]byte(result), &effect); err != nil {
+		return err
+	}
+	if effect.Notice != "" {
+		a.notice, a.noticeUntil = effect.Notice, time.Now().Add(4*time.Second)
+	}
+	if d := effect.Draft; d != nil {
+		a.draft, tab.chips = d.Text, d.Chips
+		tab.selectionStart, tab.selectionEnd = d.Start, d.End
+		if cmd.Op == "edit" {
+			tab.selectionStart = utf8.RuneCountInString(d.Text)
+			tab.selectionEnd = tab.selectionStart
+		}
+		tab.restoreCaret, a.focusPrompt = true, true
+	}
+	if effect.Interrupt {
+		a.stop()
+	}
+	d := effect.Deliver
+	if effect.Steer != nil {
+		d = effect.Steer
+	}
+	if d == nil {
+		return nil
+	}
+	draft := chatTab{chips: d.Chips}
+	text, ok := a.filterEvent("prompt", draft.withContext(d.Text))
+	if !ok || strings.TrimSpace(text) == "" {
+		if effect.Steer != nil {
+			a.queueDo("steerFailed")
+		} else {
+			a.queueDo("failed")
+		}
+		return nil
+	}
+	if effect.Steer != nil {
+		turn, id := a.turn, a.sid
+		if !canSteer || turn == nil || !a.asking {
+			a.queueDo("steerFailed")
+			return nil
+		}
+		turn.pending = true
+		go func() {
+			err := steer.Steer(id, text)
+			a.update(func() {
+				turn.pending = false
+				if err != nil {
+					a.problem = err.Error()
+					a.queueDo("steerFailed")
+				} else {
+					a.queueDo("steered")
+					a.receive(acp.Event{Role: "You", Text: text})
+				}
+				a.finishTurn()
+			})
+		}()
+	} else if ready && !a.busy {
+		a.sendPrompt(text)
+	} else {
+		a.queueDo("failed")
+	}
+	return nil
+}

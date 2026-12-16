@@ -1,0 +1,279 @@
+package desktop
+
+import (
+	"regexp"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
+
+	"ravin/internal/acp"
+)
+
+var promptURL = regexp.MustCompile("https?://[^\\s<>\"`]+")
+
+// Keep prompt text literal, including Markdown punctuation around web links.
+func promptText(c *ui.Context, text string) ui.Element {
+	if !strings.Contains(text, "://") {
+		return ui.Text(c, text)
+	}
+	return ui.RichText(c).Children(func() {
+		at := 0
+		for _, pos := range promptURL.FindAllStringIndex(text, -1) {
+			url := strings.TrimRight(text[pos[0]:pos[1]], ".,;:!?]}")
+			if strings.Count(url, ")") > strings.Count(url, "(") {
+				url = strings.TrimSuffix(url, ")")
+			}
+			if pos[0] > at {
+				ui.Text(c, text[at:pos[0]])
+			}
+			ui.Link(c, url, url).TextColor(c.Theme().Accent).Underline()
+			at = pos[0] + len(url)
+		}
+		if at < len(text) {
+			ui.Text(c, text[at:])
+		}
+	})
+}
+
+type messageSpan struct{ start, end int }
+type transcriptLayout struct {
+	rows    []messageSpan
+	indexed int
+	compact bool
+}
+
+// Events append or update in place between replays. Keep original indices
+// for branch actions without scanning old turns on every token or scroll.
+func (l *transcriptLayout) index(events []acp.Event, compact bool) []messageSpan {
+	if l.compact != compact || l.indexed > len(events) {
+		*l = transcriptLayout{compact: compact}
+	}
+	for i := l.indexed; i < len(events); i++ {
+		if activityEvent(events[i]) {
+			if compact {
+				continue
+			}
+			if i > 0 && activityEvent(events[i-1]) {
+				l.rows[len(l.rows)-1].end = i + 1
+				continue
+			}
+		}
+		l.rows = append(l.rows, messageSpan{i, i + 1})
+	}
+	l.indexed = len(events)
+	return l.rows
+}
+
+func (a *app) transcript(c *ui.Context, tab *chatTab, events []acp.Event) {
+	rows := tab.layout.index(events, a.opts.Compact)
+	last := len(events) - 1
+	if a.asking && (last < 0 || events[last].Role == "You" || a.opts.Compact && events[last].Role != "Agent") {
+		rows = append(rows, messageSpan{len(events), len(events)})
+	}
+	if tab.list == nil {
+		tab.list = &ui.ListState{FollowEnd: true}
+	}
+	list := tab.list
+	if a.follow && tab != a.loading {
+		list.ScrollToEnd()
+		a.follow = false
+	}
+	base := 0
+	p := tab.pages
+	if p != nil {
+		base = p.base
+	}
+	// Prepending a page shifts indices, but the row under the reader and
+	// its disclosure state keep the same identity.
+	list.Key = func(i int) any { return p.rowKey(base + rows[i].start) }
+	chat := ui.List(c, list, len(rows), func(index int) {
+		r := rows[index]
+		top, bottom := float32(0), a.lua.MessageGap
+		if index == 0 && (p == nil || p.older == "" && len(p.ahead) == 0) {
+			top = 32
+		}
+		if r.start <= last && activityEvent(events[r.start]) {
+			bottom = min(bottom, 12)
+		} else if r.start <= last {
+			if events[r.start].Role == "You" {
+				bottom += 16
+			}
+			bottom = max(0, bottom-actionHeight)
+		}
+		if index == len(rows)-1 {
+			bottom = max(bottom, 24)
+		}
+		ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(top, 0, bottom).Children(func() {
+			body := ui.Column(c).FillWidth().MaxWidth(a.lua.Width + 26)
+			body.Children(func() {
+				switch {
+				case r.start > last:
+					a.component(c, "working", nil, parts{
+						"spinner": func(widget) { ui.Spinner(c).Size(13, 13).Label("Working").Transition(appear) },
+					})
+				case tab.editing != nil && !tab.editing.chooser && tab.editing.key == base+r.start && events[r.start].Role == "You":
+					a.editMessage(c, tab)
+				case activityEvent(events[r.start]):
+					live := a.asking && r.end == len(events)
+					a.surface(c, "activityGroup", props{"count": r.end - r.start, "live": live}, func() {
+						a.activityGroup(c, tab, base+r.start, events[r.start:r.end], live)
+					})
+				default:
+					m := events[r.start]
+					streaming := a.asking && r.start == last && m.Role == "Agent"
+					ctx := c
+					data := props{"role": m.Role, "streaming": streaming, "id": m.MessageID, "hovered": body.Hovered()}
+					if a.lua.CustomMessage {
+						data["text"] = m.Text
+					}
+					a.component(ctx, "message", data, parts{
+						"bubble": func(widget) { a.message(ctx.Key("bubble"), r.start, m, streaming, true) },
+						"markdown": func(w widget) {
+							body := m
+							if w.Text != "" {
+								body.Text = w.Text
+							}
+							a.message(ctx.Key("markdown"), r.start, body, streaming, false)
+						},
+						"actions": func(widget) { a.messageActions(ctx.Key("actions"), r.start, m, body.Hovered() && !streaming) },
+					})
+				}
+			})
+		})
+	}).Grow(1).MinHeight(0).FillWidth()
+	// Fade the transcript itself so the sky and frosted canvas show through.
+	if h := chat.Bounds().H; h > 0 {
+		fade := min(float32(.25), 24/h)
+		opaque := ui.RGB(0, 0, 0)
+		chat.MaskLinearGradient(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
+			{Color: clear, At: 0}, {Color: opaque, At: fade},
+			{Color: opaque, At: 1 - fade}, {Color: clear, At: 1},
+		}})
+	}
+	if p != nil {
+		chat.Justify(ui.End)
+		first, _ := list.Visible()
+		if first <= 1 && p.loaded && len(p.ahead) == 0 && p.failure != "" {
+			if chip(c.Key("retry-older"), "Retry earlier messages").AttachTo(chat, ui.AnchorTop, ui.AnchorTop).MarginTop(6).Clicked() {
+				a.fetchHistory(p)
+			}
+		}
+	}
+	if _, lastVisible := list.Visible(); lastVisible >= 0 && !list.AtEnd() && !commandQuery(a.draft) {
+		jump := ui.Row(c.Key("latest")).AttachTo(chat, ui.AnchorBottom, ui.AnchorBottom).Height(30).Radius(15).PaddingX(13).Gap(8).AlignItems(ui.Center).Focusable().Cursor(ui.CursorPointer).Label("Jump to latest").Background(card.Alpha(.96)).Border(1, edge).Shadow(0, 4, 12, 0, ui.RGBA(0, 0, 0, .26))
+		if jump.Hovered() {
+			jump.Background(glass)
+		}
+		jump.Children(func() {
+			ui.Text(c, "Jump to latest").FontSize(12).FontWeight(600).TextColor(ink)
+			glyph(c, "arrow-down").Size(14, 14)
+		})
+		if jump.Clicked() {
+			list.ScrollToEnd()
+		}
+	}
+}
+
+type inlineEdit struct {
+	message        acp.Event
+	text           string
+	key, skip      int
+	focus, chooser bool
+	pending        ui.Key
+}
+
+func (a *app) editMessage(c *ui.Context, tab *chatTab) {
+	a.surface(c, "inlineEditor", props{"id": tab.editing.message.MessageID}, func() { a.drawEditor(c, tab) })
+}
+
+func (a *app) drawEditor(c *ui.Context, tab *chatTab) {
+	edit := tab.editing
+	ui.Column(c).FillWidth().Padding(12).Radius(16).Background(wash).Border(1, edge).Gap(8).Children(func() {
+		// OnTextKey runs between frames. Consume the request once on this edit.
+		cancel, send := edit.pending == ui.KeyEscape, edit.pending == ui.KeyEnter
+		edit.pending = 0
+		input := ui.TextArea(c.Key("edit"), &edit.text).Label("Edit message").FillWidth().Lines(2, 10).FontSize(15).TextColor(ink).Background(clear).Border(0, clear).FocusRing(false).Disabled(a.busy)
+		contentText(input, edit.text)
+		if edit.focus {
+			input.Focus()
+			edit.focus = false
+		}
+		input.OnTextKey(func(k ui.TextKey) bool {
+			if k.Key == ui.KeyEscape {
+				edit.pending = k.Key
+				return true
+			}
+			if k.Key == ui.KeyEnter && k.Mods == ui.Super {
+				edit.text = k.Text()
+				edit.pending = k.Key
+				return true
+			}
+			return false
+		})
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Text(c, "Original chat stays available in Parent session.").FontSize(12).TextColor(muted).Grow(1).MinWidth(0)
+			if chip(c.Key("cancel"), "Cancel").Disabled(a.busy).Clicked() {
+				cancel = true
+			}
+			if chip(c.Key("send"), "Send").Disabled(a.busy || strings.TrimSpace(edit.text) == "").Tooltip("⌘ Enter").Clicked() {
+				send = true
+			}
+		})
+		if !a.busy {
+			if cancel {
+				tab.editing = nil
+				c.After(0)
+			} else if send && strings.TrimSpace(edit.text) != "" {
+				if text, ok := a.filterEvent("edit", edit.text); ok && strings.TrimSpace(text) != "" {
+					a.fork(&edit.message, edit.skip, text)
+				}
+			}
+		}
+	})
+}
+
+func (a *app) message(c *ui.Context, i int, m acp.Event, streaming, bubble bool) {
+	var line ui.Element
+	if bubble {
+		line = contentText(promptText(c, m.Text), m.Text).FontSize(15).LineHeight(1.5).Selectable().TextColor(ink).AlignSelf(ui.End).MaxWidthPercent(80).Background(wash).Radius(16).Padding(10, 16)
+	} else {
+		line = ui.Column(c).Direction(textDirection(m.Text)).FillWidth()
+		line.Children(func() {
+			render := markdown.View
+			if streaming {
+				render = markdown.Stream
+			}
+			accent := c.Theme().Accent
+			render(c, m.Text, &markdown.Options{CodeBlock: a.codeRenderer(), Block: a.blockRenderer(), Theme: &markdown.Theme{
+				Font: contentFont(m.Text), FontSize: 15, Text: ink, Muted: muted, Link: accent, Code: accent, CodeBackground: accent.Alpha(.1), CodeColors: a.codeColors(c),
+				BlockSpacing: 1, ItemSpacing: .4, TableHeader: wash, TableBorder: edge, TableCellPadding: [2]float32{1, .5},
+			}}).FillWidth().Selectable()
+		})
+	}
+	if a.asking && !a.reducedMotion {
+		line.Transition(appear)
+	}
+	if !a.busy {
+		line.ContextMenu(func(menu *ui.Menu) {
+			menu.EditItems()
+			data := props{"id": m.MessageID, "role": m.Role, "text": m.Text}
+			a.pluginMenu(c, menu, "message", data)
+			if selected := line.SelectedTexts(); len(selected) > 0 {
+				data["selection"] = selected
+				a.pluginMenu(c, menu, "selection", data)
+			}
+			if a.editor != nil && a.caps.Load {
+				if m.Role == "You" && menu.Item("Edit message").Chosen() {
+					a.branchAt(i, true)
+					c.After(0)
+				}
+				if a.caps.Fork && menu.Item("Fork through this message").Chosen() {
+					a.branchAt(i, false)
+				}
+			} else if a.caps.Fork && menu.Item("Fork session").Chosen() {
+				a.fork(nil, 0, "")
+			}
+		})
+	}
+}

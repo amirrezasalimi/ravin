@@ -1,0 +1,92 @@
+# Ravin guide
+
+## Releases
+
+Push a new `vMAJOR.MINOR.PATCH` tag on a committed revision (for example, `git tag v0.2.0` then `git push origin v0.2.0`). GitHub Actions passes that version to MyGo and publishes a GitHub Release with the macOS universal DMG, Windows x64 installer, Linux x86-64 packages, and `SHA256SUMS` after all three builds succeed.
+
+Upgrading from Veyr? Ravin uses `~/.config/veyr` if `~/.config/ravin` does not exist. Existing Lua scripts and session links keep working. For external MCP clients, update the executable path to `ravin` and keep the `-mcp` argument.
+
+Native macOS desktop client for OpenCode ACP. Requires Go with toolchain auto-selection, Xcode command line tools, Homebrew LuaJIT (`brew install luajit`), and an authenticated `opencode` on PATH. Run `mygo dev .` for live development. LuaJIT loads dynamically without cgo.
+
+```sh
+go build -o build/ravin .
+./build/ravin /absolute/path/to/project
+```
+
+Ravin restores the active tab, tab order, project directories, sidebar filter, pins and harness from `~/.config/ravin/preferences.json`. Launching with a directory selects that project. Each chat reconnects when selected; its saved agent mode, model and reasoning effort are checked against live ACP options. Explicit choices become defaults for new chats. Transcripts stay with OpenCode. Unsent drafts are in memory.
+
+Persian and Arabic text in chat, Markdown and the composer uses the bundled [Vazir v30.1.0](https://github.com/rastikerdar/vazirmatn/tree/v30.1.0) Without Latin fonts ([SIL Open Font License](../internal/desktop/fonts/OFL.txt)).
+
+Use **⌘B** to toggle the sidebar, **⇧⌘B** for files, **⌘K** to search, and **⌘T** / **⌘W** to open or close a tab. The title bar's **…** reveals session actions. Enter submits and Shift+Enter inserts a line break.
+
+Hover a reply to see `tok/s` beside the timestamp. The bundled token-speed plugin prefers generation stats, then whole-turn usage. `~` marks an estimate from reply size (four bytes per token) when counts are unavailable. Reopened replies need provider timing data.
+
+Drag either pane divider to resize it, or double-click to reset. Ravin remembers pane visibility and widths alongside the appearance and input preferences. Scroll anywhere across the conversation pane. The prompt and each message choose text direction from the first strong Unicode character. Agent replies use native streaming Markdown; code stays left-to-right. Expand an activity summary to inspect thoughts and individual tool calls. Code blocks, shell commands and JSON tool inputs and outputs share the active syntax theme. JSON objects and arrays up to 128 KiB are indented automatically. Compact mode hides activity.
+
+The sidebar and conversation use native virtual lists. Scroll up to pause following replies, then click **Jump to latest** to resume. OpenCode opens the newest 12 records first and buffers two older pages of 24 in memory as you read. ACP reconnects separately. Submit while connecting to queue a reply; edit the draft, switch tabs or click **Queued · Cancel** to cancel it. Older pages never trigger live message hooks. Providers without paginated history and resume use ACP replay.
+
+## Source layout
+
+`main.go` launches the app so `mygo dev .` works from the project root.
+
+| Package | Responsibility |
+| --- | --- |
+| `internal/desktop` | Window, tabs, commands, native widgets, settings and preview builds |
+| `internal/acp` | Executable registry, shared ACP transport and adapter process bridge |
+| `internal/plugins` | LuaJIT bindings, hot reload, isolated adapter workers and embedded API |
+| `internal/plugins/lua` | Built-in UI components, palette overrides and the OpenCode adapter |
+| `internal/theme` | Embedded palettes, validation and JSON import |
+
+## Appearance
+
+Open Local → Appearance → Frosted glass for native macOS vibrancy. Background opacity adjusts the workspace from 10–100%; the model picker and agent menus follow the frosted setting. Themes offers 20 entries with 30 variants and independent light and dark choices. `internal/theme/palettes.json` contains color data derived from [Zeron's built-ins](https://github.com/zeronsh/zeron/blob/main/crates/theme/src/builtins.rs), under the MIT license in `internal/theme/ZERON-LICENSE`. The native reasoning control uses the levels advertised by the agent.
+
+**Themes → Import…** accepts named JSON/JSONC [Zeron palettes](https://github.com/zeronsh/zeron/blob/main/apps/zgx/docs/themes.md) and VS Code themes with editor background and foreground. Relative color includes inside the selected folder are flattened into `~/.config/ravin/themes/`. Imports adjust low-contrast text, map common token scopes to Markdown code, and apply terminal foreground/background to commands.
+
+For synthetic native previews, `mkdir -p build` then `go run -tags preview .`. The preview build never connects to a provider.
+
+## Sessions and agent controls
+
+The transcript fades at the top and bottom. Click the model name to expand the searchable list in place. Agent and other provider options open in side menus. The picker and its menus follow the frosted appearance and opacity settings.
+
+Hover a sidebar session for details and its archive button. The archive icon in the first heading opens archived sessions; hover one to restore it. Double-click to rename (Enter or blur saves, Escape cancels). Right-click for Pin, Copy, Move to, Sleep, Archive and Delete. ⌘-click toggles selection, Shift-click selects a range, and ⌘1–9 jumps to a session. ⇧⌘P toggles a hovered pin or opens the command palette elsewhere. Paste a Ravin session link into Search and press Enter to open a listed chat.
+
+Sections, sleep deadlines and pins are workspace preferences. OpenCode owns titles, archive state and deletion; the confirmation includes child sessions.
+
+OpenCode is the only registered adapter (`./build/ravin -agent opencode`). Its [Lua module](../internal/plugins/lua/harnesses/opencode.lua) loads project models and context limits from `/api/model`, falling back to `opencode models`. Choosing a model creates a session and validates the ID against live ACP options. If preloading is unavailable, the picker creates a session to discover those options. Changing models can replace the available reasoning choices.
+
+Type `/` to browse the agent's advertised commands and skills. In a blank tab this starts an ACP session for command discovery. Click a suggestion or use ↑/↓ and Tab, then add arguments and submit. Escape dismisses suggestions. Ravin sends the slash prompt to the agent as text.
+
+During a reply, submit another message to queue it. Expand **Queued** above the composer and hover a row to reorder, edit, remove, steer or interrupt. **⌘Enter** steers the newest item (with ⌘Enter-to-send enabled, clear the draft first). OpenCode runs one prompt at a time, so Steer sends next; Interrupt stops the reply first. Stop pauses pending messages. Change the default under **General → During a response**. The [Lua queue](plugins.md#message-queue) is per chat, survives plugin reloads and clears on tab close or quit.
+
+- **`/reload`** uses OpenCode’s `location.reload` to refresh MCP servers, skills, models, agents, plugins and commands across all loaded projects. Pending permission requests and forms are cancelled. Use it while idle. Ravin refreshes the active chat’s options immediately and other tabs when selected, without sending a chat message.
+- **Refresh** reloads the active conversation and recent sessions, or just recent sessions while browsing history.
+- **Fork** continues the whole conversation in a new session. **Parent** returns to its source during this app run.
+- **Edit message** opens the prompt in place. **Send** (⌘Enter) continues in the same tab from just before that prompt. **Cancel** (Escape) leaves the original untouched. The composer draft stays separate. **Edit prompt…** in the toolbar also lists older prompts. Editing sends text only.
+- Hover over a reply and click **Regenerate response** beside Copy to resend the preceding text prompt in the same tab. The original conversation remains available from **Parent session**.
+- **Fork through this message** keeps the selected message and everything before it in the same tab. Return to the original with **… → Parent session**. Both actions are available on hover or right-click and require the OpenCode V2 API. Branches share the checkout; files are not rolled back.
+- Lua hooks `config` (`id=value`), `fork` (child ID) and `refresh` (current ID) report successful operations.
+
+## Live scripting
+
+Packages with the `tools` grant can [expose Lua actions and data via MCP](plugins.md#agent-tools). Other packages can list them with `ravin.tools()` and invoke them with the `callTools` grant. Ravin supplies the bridge to ACP sessions. Standalone MCP clients can launch `ravin -mcp` while the desktop is open.
+
+Any connected MCP client can load the [Ravin skill](SKILL.md) with `plugin_guide` or `ravin://skills/ravin/SKILL.md`. `list_plugins` shows the live inventory. `propose_plugin` syntax-checks a package and opens **Settings → Plugins** for review. Choose Install or Update, then review grants and enable the package. `manage_plugin` requests enable, disable, permissions, update, archive or permanent deletion. `plugin_status` checks the result. `acp_status` and `acp_action` inspect and control the active chat. See the [Lua and MCP examples](plugins.md#package-and-acp-controls).
+
+Only install scripts you trust: LuaJIT includes file, process and FFI access. Ravin is not a sandbox. To try a plugin after first launch:
+
+```sh
+cp -n examples/studio.lua ~/.config/ravin/plugins/studio.lua
+```
+
+Edit the installed copy. Ravin checks `*.lua` every 250 ms and evaluates all files in filename order in a fresh shared VM. Syntax or initialization errors retain the previous VM. Successful reload resets Lua locals, not the conversation. Hooks and panel rendering run synchronously: keep them fast and avoid blocking IO.
+
+For a packaged example, choose **Settings → Plugins → Install…**, select `examples/review-desk`, then enable the trusted package. Open **⇧⌘P** for commands, tabs and resizable panels, or **⇧⌘J** for Review desk. Packages have separate Lua globals and declared job permissions. They still share a trusted runtime. Start with `./build/ravin -safe-mode` to bypass user code. See [the extension API](plugins.md#packages).
+
+- `ravin.theme`: `accent` (six hex digits), `width` (420–1200), `placeholder`.
+- `ravin.command(label, function(draft) ... end)` adds a composer, palette and `/:` command. Return replacement text or a host action.
+- `ravin.on(name, callback)` registers ordered hooks. `prompt` can return transformed text. `ready` receives the workspace path; `session` receives a selected ID or an empty string for New. `agent`, `you`, `tool` receive text chunks, including replay. `done` means the prompt RPC returned successfully, including cancellation; `error` receives prompt errors.
+- `ravin.panel(slot, render)` adds a native panel, and `ravin.page(name, render)` adds a sidebar destination. See the [plugin reference](plugins.md) and [Studio example](../examples/studio.lua).
+- `ravin.override(name, render)` wraps or replaces a built-in Lua component. Bundled modules are embedded at build time; installed UI overrides hot reload. The JSON bridge uses [rxi/json.lua](../internal/plugins/json.lua) v0.1.2 (MIT).
+
+This is a Ravin API, not a Zeron Luau compatibility layer. Permissions and transport remain native host responsibilities.

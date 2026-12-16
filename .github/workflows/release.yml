@@ -1,0 +1,100 @@
+name: Release Ravin
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            platform: linux/amd64
+            files: |
+              dist/**/*.tar.gz
+              dist/**/*.deb
+              dist/**/*.rpm
+          - runner: windows-latest
+            platform: windows/amd64
+            files: dist/**/*-setup-*.exe
+          - runner: macos-latest
+            platform: darwin/universal
+            files: dist/**/*.dmg
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Include third-party notices
+        shell: bash
+        run: |
+          mkdir -p resources/licenses
+          cp internal/theme/ZERON-LICENSE resources/licenses/Zeron.txt
+          cp internal/desktop/fonts/OFL.txt resources/licenses/Vazir.txt
+      - name: Fetch pinned LuaJIT source
+        if: runner.os == 'Windows'
+        uses: actions/checkout@v5
+        with:
+          repository: LuaJIT/LuaJIT
+          ref: b82d612fe6d4d9901e63cb9fb9d7ddd201b03180
+          path: _luajit
+          persist-credentials: false
+      - name: Build and bundle LuaJIT
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'MSVC x64 tools not found' }
+          Push-Location _luajit\src
+          cmd /c "call `"$vs\VC\Auxiliary\Build\vcvars64.bat`" && call msvcbuild.bat"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Pop-Location
+          New-Item -ItemType Directory resources\windows
+          Copy-Item _luajit\src\lua51.dll resources\windows\
+          Copy-Item _luajit\COPYRIGHT resources\windows\LuaJIT-LICENSE.txt
+      - name: Package with MyGo
+        shell: bash
+        run: go tool mygo build -platform "${{ matrix.platform }}" -version "$GITHUB_REF_NAME" -o dist .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ravin-${{ runner.os }}
+          path: ${{ matrix.files }}
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: ravin-*
+          merge-multiple: true
+          path: packages
+      - name: Publish versioned packages and checksums
+        working-directory: packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mapfile -t files < <(find . -type f | sort)
+          for pattern in '*.dmg' '*-setup-*.exe' '*.tar.gz'; do
+            test -n "$(find . -name "$pattern" -print -quit)"
+          done
+          for file in "${files[@]}"; do
+            (cd "$(dirname "$file")" && sha256sum "$(basename "$file")")
+          done > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --title "Ravin $GITHUB_REF_NAME" --generate-notes \
+            "${files[@]}" SHA256SUMS

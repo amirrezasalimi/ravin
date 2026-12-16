@@ -1,0 +1,9 @@
+{
+  "name": "Ravin",
+  "identifier": "com.example.ravin",
+  "version": "0.1.0",
+  "out": "build",
+  "urlSchemes": ["ravin", "veyr"],
+  "ios": { "minimumSystemVersion": "17.0" },
+  "android": { "minSdk": 26 }
+}

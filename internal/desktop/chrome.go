@@ -1,0 +1,356 @@
+package desktop
+
+import (
+	"embed"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+)
+
+var clear = ui.RGBA(255, 255, 255, 0)
+var wash = ui.RGBA(255, 255, 255, .07)
+var frost = ui.RGB(20, 21, 23)
+var edge = ui.RGBA(255, 255, 255, .065)
+var icons = map[string]*ui.SVG{}
+
+// Zeron 83e151355fd61f063cc3ab758b50d16f6ae5eb08: apps/zgx/ui/assets/icons/ui, assets/icons and
+// apps/landing/src/assets/agents/opencode.svg (MIT, ../theme/ZERON-LICENSE).
+//
+//go:embed icons/*.svg
+var iconFiles embed.FS
+
+var iconNames = func() []string {
+	files, _ := iconFiles.ReadDir("icons")
+	var names []string
+	for _, f := range files {
+		names = append(names, strings.TrimSuffix(f.Name(), ".svg"))
+	}
+	return names
+}()
+
+func glyph(c *ui.Context, name string) ui.Element {
+	return ui.Icon(c, glyphSVG(name)).Size(16, 16).TextColor(ink)
+}
+
+func glyphSVG(name string) *ui.SVG {
+	if alias := iconAlias[name]; alias != "" {
+		name = alias
+	}
+	if name == "grid" {
+		name = "widget"
+	}
+	if name == "left" {
+		name = "split-columns"
+	}
+	if icons[name] == nil {
+		if data, err := iconFiles.ReadFile("icons/" + name + ".svg"); err == nil {
+			s := strings.ReplaceAll(string(data), `"1em"`, `"24"`)
+			svg, err := ui.ParseSVG([]byte(strings.ReplaceAll(s, `"black"`, `"currentColor"`)))
+			if err != nil {
+				return glyphSVG("monitor")
+			}
+			icons[name] = svg
+		} else {
+			return glyphSVG("monitor")
+		}
+	}
+	return icons[name]
+}
+
+func action(c *ui.Context, icon, label string, disabled bool) bool {
+	return iconAction(c, icon, label, disabled, 27, 16)
+}
+
+func iconAction(c *ui.Context, icon, label string, disabled bool, box, size float32) bool {
+	b := ui.Row(c.Key(label)).Size(box, box).Center().Radius(6).Cursor(ui.CursorPointer).Focusable().Label(label).Tooltip(label).Disabled(disabled)
+	if disabled {
+		b.Opacity(.46)
+	} else if b.Hovered() {
+		b.Background(wash)
+	}
+	b.Children(func() { glyph(c, icon).TextColor(muted).Size(size, size) })
+	return b.Clicked() && !disabled
+}
+
+func flat(c *ui.Context, label string) ui.Element {
+	b := ui.Button(c, label).FontSize(12).TextColor(ink).Background(clear).Border(0, clear).Radius(7).Height(28).PaddingX(7)
+	if b.Hovered() {
+		b.Background(wash)
+	}
+	return b
+}
+
+func nav(c *ui.Context, icon, label string, selected bool) bool {
+	r := ui.Row(c.Key(label)).Height(32).PaddingX(7).Gap(7).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer).Focusable().Label(label)
+	if selected || r.Hovered() {
+		r.Background(wash)
+	}
+	r.Children(func() {
+		glyph(c, icon).TextColor(muted)
+		text := ui.Text(c, label).Grow(1).MinWidth(0).MaxLines(1).Ellipsis("…").TextColor(ink).FontSize(13).FontWeight(500)
+		if label == "New chat" {
+			text.Bold()
+		}
+		if key := map[string]string{"New chat": "⌘N", "Search": "⌘K"}[label]; key != "" {
+			ui.Text(c, key).FontSize(11).TextColor(muted.Alpha(.72))
+		}
+	})
+	return r.Clicked()
+}
+
+func (a *app) toggleFiles() {
+	if a.files {
+		a.files = false
+	} else {
+		a.browse(a.cwd)
+	}
+}
+
+func (a *app) shortcuts(c *ui.Context) {
+	if a.dialog != "" || a.renaming != "" {
+		return
+	}
+	if len(a.marked) > 0 && c.Shortcut(0, ui.KeyEscape) {
+		a.marked = nil
+		return
+	}
+	if a.palette || a.terminalFocused && !a.preferences {
+		return
+	}
+	if a.presentation.Queue.Count > 0 && !a.presentation.Queue.Editing && (!a.opts.CmdEnter || strings.TrimSpace(a.draft) == "") && !a.preferences && a.picker == "" && len(a.permissions) == 0 && c.Shortcut(ui.Super, ui.KeyEnter) {
+		a.queueDo("steer")
+		return
+	}
+	if a.presentation.Queue.Editing && !a.preferences && a.picker == "" && len(a.permissions) == 0 && c.Shortcut(0, ui.KeyEscape) {
+		a.queueDo("cancel")
+		return
+	}
+	if p := a.tabs[a.current].pages; p != nil && p.queued != "" && !a.preferences && a.picker == "" && c.Shortcut(0, ui.KeyEscape) {
+		p.queued = ""
+		return
+	}
+	if a.opts.Escape && a.asking && !a.preferences && !a.workOpen && !a.addOpen && a.picker == "" && len(a.permissions) == 0 && c.Shortcut(0, ui.KeyEscape) {
+		a.stop()
+	}
+	if c.Shortcut(ui.Super, ui.KeyB) {
+		a.hidden = !a.hidden
+	}
+	if c.Shortcut(ui.Super, ui.KeyK) {
+		a.preferences = false
+		a.files = false
+		a.hidden = false
+		a.searching = true
+	}
+	if c.Shortcut(ui.Super|ui.Shift, ui.KeyB) {
+		a.toggleFiles()
+	}
+	if a.busy {
+		return
+	}
+	if c.Shortcut(ui.Super, ui.KeyT) || c.Shortcut(ui.Super, ui.KeyN) {
+		a.newTab()
+	}
+	if c.Shortcut(ui.Super, ui.KeyW) {
+		a.closeTab(a.current)
+	}
+	if c.Shortcut(ui.Super, ui.KeyR) && a.h != nil && a.tabs[a.current].kind == "" {
+		a.refresh()
+	}
+}
+
+func fadingTitle(c *ui.Context, title string, color ui.Color) {
+	t := ui.Text(c, title).Grow(1).MinWidth(0).FontSize(12.5).FontWeight(550).TextColor(color).MaxLines(1).Ellipsis("\u200b")
+	if t.Truncated() {
+		t.MaskLinearGradient(ui.LinearGradient{Angle: 90, Stops: []ui.GradientStop{{Color: ink, At: 0.84}, {Color: clear, At: 1}}})
+	}
+}
+
+func (a *app) bar(c *ui.Context) {
+	ui.Row(c).FillWidth().Height(40).Padding(0, 10, 0, 87).AlignItems(ui.Center).DragWindow().Children(func() {
+		a.component(c, "toolbar", props{"tabCount": len(a.tabs), "expanded": a.more}, parts{
+			"sidebar": func(widget) {
+				if iconAction(c, "sidebar", "Toggle sidebar  ⌘B", false, 26, 16) {
+					a.hidden = !a.hidden
+				}
+				ui.Row(c).Width(6)
+			},
+			"navigation": func(widget) {
+				if iconAction(c, "arrow-left", "Back", a.busy || a.cursor == 0, 26, 20) {
+					a.navigate(-1)
+				}
+				if iconAction(c, "arrow-right", "Forward", a.busy || a.cursor+1 >= len(a.trail), 26, 20) {
+					a.navigate(1)
+				}
+				ui.Row(c).Width(6)
+			},
+			"menu": func(widget) {
+				if iconAction(c, "more-horizontal", "Session actions", false, 26, 16) {
+					a.more = !a.more
+				}
+			},
+			"tabs":       func(widget) { a.tabStrip(c) },
+			"extensions": func(widget) { a.panel(c, "header") },
+			"actions":    func(widget) { a.sessionActions(c) },
+			"files": func(widget) {
+				if action(c, "right", "Project files  ⇧⌘B", false) {
+					a.toggleFiles()
+				}
+			},
+		})
+	})
+}
+
+func (a *app) tabStrip(c *ui.Context) {
+	closing := -1
+	ui.ScrollHorizontal(c).MarginLeft(7).Height(32).Grow(1).MinWidth(0).Gap(4).Scrollbars(false).AlignItems(ui.Center).Children(func() {
+		for i, t := range a.tabs {
+			tab := ui.Row(c.Key(t.key)).Height(28).Width(220).Shrink(0).Gap(2).PaddingX(4).Radius(8).AlignItems(ui.Center)
+			if !a.reducedMotion {
+				tab.Transition(ui.ElementTransition{Colors: true, Duration: 120 * time.Millisecond})
+			}
+			if i == a.current && a.loading == nil {
+				tab.Background(glass)
+				if a.reveal {
+					tab.ScrollIntoView()
+					a.reveal = false
+				}
+			} else if tab.Hovered() {
+				tab.Background(wash)
+			}
+			tab.Children(func() {
+				title := a.title(t.id)
+				if t.id == "" && t.key > 0 {
+					title = fmt.Sprintf("New chat %d", t.key+1)
+				}
+				icon := "widget"
+				if t.kind != "" {
+					title = t.kind
+					for _, spec := range a.lua.Tabs {
+						if spec.Kind == t.kind {
+							title, icon = spec.Title, spec.Icon
+						}
+					}
+				}
+				data := props{"key": t.key, "kind": t.kind, "ref": t.ref, "data": t.data, "title": title, "id": t.id, "active": i == a.current, "cwd": t.dir}
+				tab.ContextMenu(func(m *ui.Menu) {
+					if i > 0 && m.Item("Move left").Chosen() {
+						a.moveTab(i, i-1)
+					}
+					if i+1 < len(a.tabs) && m.Item("Move right").Chosen() {
+						a.moveTab(i, i+1)
+					}
+					a.pluginMenu(c, m, "tab", data)
+				})
+				selectTab := ui.Row(c.Key("select")).Grow(1).MinWidth(0).Height(28).AlignItems(ui.Center).Gap(6).Tooltip(title + "\n" + t.dir).Label(title).Focusable().Cursor(ui.CursorPointer)
+				selectTab.Children(func() {
+					a.surface(c, "tabRow", data, func() {
+						if t.kind != "" {
+							glyph(c, icon)
+						} else {
+							a.badge(c, t.dir, 20)
+						}
+						fadingTitle(c, title, ink)
+					})
+				})
+				if selectTab.Clicked() && !a.busy {
+					a.page = ""
+					a.preferences = false
+					a.activate(i)
+				}
+				ui.Row(c).Size(22, 22).Children(func() {
+					if len(a.tabs) > 1 && tab.Hovered() && iconAction(c, "close", "Close tab", a.busy, 22, 16) {
+						closing = i
+					}
+				})
+			})
+		}
+		if pending := a.loading; pending != nil {
+			ui.Row(c.Key("loading")).Height(28).MaxWidth(220).Gap(7).PaddingX(8).Radius(8).Background(glass).AlignItems(ui.Center).ScrollIntoView().Children(func() {
+				ui.Spinner(c).Size(12, 12).Label("Loading session")
+				ui.Text(c, a.title(pending.id)).FontSize(12).TextColor(ink).MaxLines(1).Ellipsis("…").MinWidth(0)
+			})
+		}
+		if action(c, "plus", "New tab  ⌘T", a.busy) {
+			a.newTab()
+		}
+		ui.Row(c).Grow(1).FillHeight().DragWindow()
+	})
+	ui.Row(c).Width(24).FillHeight().DragWindow()
+	if closing >= 0 {
+		a.closeTab(closing)
+	}
+}
+
+func (a *app) sessionActions(c *ui.Context) {
+	if a.more && a.sid != "" {
+		if parent := a.parents[a.sid]; parent != "" && a.caps.Load && action(c, "prev", "Parent session", a.busy) {
+			a.open(parent)
+		}
+		if a.caps.Fork && action(c, "branch", "Fork session", a.busy) {
+			a.fork(nil, 0, "")
+		}
+		if a.editor != nil && a.caps.Load && action(c, "new", "Edit prompt…", a.busy) {
+			a.chooseTurn()
+		}
+	}
+	if a.more && action(c, "command", "Plugin commands  ⇧⌘P", false) {
+		a.openPalette("")
+	}
+	if a.more && action(c, "refresh", "Refresh  ⌘R", a.h == nil || a.busy || a.tabs[a.current].kind != "") {
+		a.refresh()
+	}
+}
+
+func (a *app) filePane(c *ui.Context) {
+	ui.Column(c).Fill().Background(frost).Border(1, edge).Radius(12).Padding(10).Gap(5).Children(func() {
+		a.component(c, "files", props{"folder": a.folder}, parts{
+			"extensions": func(widget) { a.panel(c, "files") },
+			"header": func(widget) {
+				ui.Row(c).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, "Files").Bold().TextColor(ink).Grow(1)
+					if action(c, "refresh", "Refresh files", false) {
+						a.browse(a.folder)
+					}
+					if action(c, "close", "Hide files", false) {
+						a.files = false
+					}
+				})
+			},
+			"folder": func(widget) {
+				if nav(c, "folder", filepath.Base(a.folder), true) && a.folder != a.cwd {
+					a.browse(filepath.Dir(a.folder))
+				}
+			},
+			"entries": func(widget) {
+				ui.Scroll(c.Key(a.folder)).FillWidth().Grow(1).Children(func() {
+					for _, e := range a.entries {
+						if strings.HasPrefix(e.Name(), ".") {
+							continue
+						}
+						path := filepath.Join(a.folder, e.Name())
+						data := props{"path": path, "directory": e.IsDir(), "name": e.Name()}
+						open := false
+						row := ui.Column(c.Key(path)).FillWidth()
+						row.ContextMenu(func(m *ui.Menu) { a.pluginMenu(c, m, "file", data) })
+						row.Children(func() {
+							a.surface(c, "fileRow", data, func() {
+								if e.IsDir() {
+									open = nav(c, "folder", e.Name(), false)
+								} else if nav(c, "file", e.Name(), false) {
+									a.addPath(path)
+								}
+							})
+						})
+						if open {
+							a.browse(path)
+							break
+						}
+					}
+				})
+			},
+		})
+	})
+}

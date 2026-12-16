@@ -1,0 +1,100 @@
+package acp
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"ravin/internal/plugins"
+)
+
+type Provider struct {
+	Reload        func(context.Context, string) error
+	Manage        func(context.Context, string, string, string, string) ([]Session, error)
+	MCPServers    []MCPServer
+	Name, command string
+	args          []string
+	Edit          func(context.Context, string) Editor
+	Models        func(context.Context, string) ([]Choice, error)
+	History       func(context.Context, string, string, string) (Page, error)
+	Usage         func(context.Context, string, string) (Usage, error)
+}
+
+const Default = "opencode"
+
+// Register executable names here. Only the bundled startup manifest can
+// advertise process arguments and extensions, never a hot-reloaded UI VM.
+var Providers = map[string]Provider{}
+
+func Register(runtime *plugins.Runtime) error {
+	for key, command := range map[string]string{Default: "opencode"} {
+		spec, ok := runtime.Adapters[key]
+		if !ok || spec.Name == "" {
+			return fmt.Errorf("missing bundled adapter %q", key)
+		}
+		Providers[key] = scriptedProvider(key, command, spec)
+	}
+	return nil
+}
+
+type Page struct {
+	Usage  Usage
+	Events []Event
+	Older  string
+}
+type Generation struct {
+	OutputTokens int64 `json:"outputTokens"`
+	ElapsedMS    int64 `json:"elapsedMs"`
+	Turn         bool  `json:"turn,omitempty"`
+}
+type Usage struct {
+	Generation *Generation
+	Used, Size int64
+	Model      string
+	Reported   bool
+}
+type Capabilities struct{ List, Load, Fork, Resume bool }
+type Turn struct{ ID, Text string }
+type Editor interface {
+	Turns(sessionID string) ([]Turn, error)
+	ForkMessage(sessionID string, message Event, edit bool, skip int) (string, error)
+}
+
+type Session struct{ SessionID, Title, Cwd, UpdatedAt string }
+type Option struct{ Name, OptionID string }
+type Command struct {
+	Name, Description string
+	Input             *struct{ Hint string }
+}
+type Event struct {
+	Generation *Generation
+	Usage      *Usage
+	At         time.Time
+	MessageID  string
+	NextID     string
+	Tool       *Tool
+	Commands   []Command
+	Settings   []Selector
+	SessionID  string
+	Role, Text string
+	Options    []Option
+	Answer     func(string)
+}
+
+// Optional: only adapters that support injecting a message into a running turn.
+type Steerer interface {
+	Steer(sessionID, text string) error
+}
+
+type Harness interface {
+	Configure(string, Selector, string) error
+	Capabilities() Capabilities
+	List(cwd string) ([]Session, error)
+	New(cwd string) (string, error)
+	Load(id, cwd string) ([]Event, error)
+	Resume(id, cwd string) error
+	Fork(id, cwd string) (string, error)
+	Prompt(string, string) (Generation, error)
+	Cancel(string) error
+	Close()
+}

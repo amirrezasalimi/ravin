@@ -1,0 +1,160 @@
+package acp
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os/exec"
+	"slices"
+	"time"
+
+	"ravin/internal/plugins"
+)
+
+// The bridge knows only Ravin's normalized operations, not provider endpoints
+// or response formats. One operation may yield several CLI calls.
+type adapter struct {
+	key, command string
+}
+
+func scriptedProvider(key, command string, spec plugins.Adapter) Provider {
+	a := adapter{key, command}
+	p := Provider{Name: spec.Name, command: command, args: spec.Args}
+	if slices.Contains(spec.Operations, "reload") {
+		p.Reload = func(ctx context.Context, dir string) error {
+			var ok bool
+			return a.call(ctx, dir, "reload", nil, &ok)
+		}
+	}
+	if slices.Contains(spec.Operations, "manageSession") {
+		p.Manage = a.manageSession
+	}
+	if slices.Contains(spec.Operations, "history") {
+		p.History = a.history
+	}
+	if slices.Contains(spec.Operations, "models") {
+		p.Models = a.models
+	}
+	if slices.Contains(spec.Operations, "usage") {
+		p.Usage = a.usage
+	}
+	if slices.Contains(spec.Operations, "turns") && slices.Contains(spec.Operations, "forkMessage") {
+		p.Edit = func(ctx context.Context, cwd string) Editor { return scriptEditor{a, ctx, cwd} }
+	}
+	return p
+}
+
+func (a adapter) manageSession(ctx context.Context, dir, action, id, value string) ([]Session, error) {
+	var rows []struct {
+		ID, Title, Cwd string
+		Updated        int64
+	}
+	if err := a.call(ctx, dir, "manageSession", object{"action": action, "id": id, "value": value}, &rows); err != nil {
+		return nil, err
+	}
+	out := make([]Session, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, Session{SessionID: r.ID, Title: r.Title, Cwd: r.Cwd, UpdatedAt: time.UnixMilli(r.Updated).UTC().Format(time.RFC3339)})
+	}
+	return out, nil
+}
+
+func (a adapter) call(ctx context.Context, dir, op string, params object, dst any) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	err := plugins.Operation(a.key, op, params, func(args []string) ([]byte, error) {
+		timeout := 20 * time.Second
+		if op == "reload" {
+			// Rebuilding all locations can include multiple MCP startup timeouts.
+			timeout = 2 * time.Minute
+		}
+		call, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		cmd := exec.CommandContext(call, a.command, args...)
+		cmd.Dir = dir
+		out, err := cmd.Output()
+		if call.Err() != nil {
+			return nil, call.Err()
+		}
+		return out, err
+	}, dst)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil {
+		return fmt.Errorf("%s %s: %w", a.key, op, err)
+	}
+	return nil
+}
+
+func (a adapter) models(ctx context.Context, dir string) ([]Choice, error) {
+	var rows []struct {
+		Value, Name, Description string
+		ContextWindow            int64
+	}
+	if err := a.call(ctx, dir, "models", nil, &rows); err != nil {
+		return nil, err
+	}
+	models := make([]Choice, 0, len(rows))
+	for _, m := range rows {
+		models = append(models, Choice{Value: m.Value, Name: m.Name, Description: m.Description, ContextWindow: m.ContextWindow})
+	}
+	return models, nil
+}
+
+func (a adapter) usage(ctx context.Context, dir, id string) (Usage, error) {
+	var u Usage
+	err := a.call(ctx, dir, "usage", object{"id": id}, &u)
+	return u, err
+}
+
+func (a adapter) history(ctx context.Context, dir, id, cursor string) (Page, error) {
+	var result struct {
+		Older  string
+		Usage  Usage
+		Events []struct {
+			Generation                    *Generation
+			Role, Text, MessageID, NextID string
+			Millis                        int64
+			Tool                          *struct {
+				ID, Kind, Status string
+				Input, Output    json.RawMessage
+			}
+		}
+	}
+	if err := a.call(ctx, dir, "history", object{"id": id, "cursor": cursor}, &result); err != nil {
+		return Page{}, err
+	}
+	page := Page{Older: result.Older, Usage: result.Usage, Events: make([]Event, 0, len(result.Events))}
+	for _, item := range result.Events {
+		e := Event{Role: item.Role, Text: item.Text, MessageID: item.MessageID, NextID: item.NextID, Generation: item.Generation}
+		if item.Millis > 0 {
+			e.At = time.UnixMilli(item.Millis)
+		}
+		if t := item.Tool; t != nil {
+			e.Tool = &Tool{ID: t.ID, Kind: t.Kind, Status: t.Status, Input: formatValue(t.Input), Output: formatValue(t.Output)}
+		}
+		page.Events = append(page.Events, e)
+	}
+	return page, nil
+}
+
+type scriptEditor struct {
+	adapter
+	ctx context.Context
+	dir string
+}
+
+func (e scriptEditor) Turns(id string) ([]Turn, error) {
+	var turns []Turn
+	err := e.call(e.ctx, e.dir, "turns", object{"id": id}, &turns)
+	return turns, err
+}
+
+func (e scriptEditor) ForkMessage(id string, m Event, edit bool, skip int) (string, error) {
+	var child string
+	err := e.call(e.ctx, e.dir, "forkMessage", object{"id": id, "messageID": m.MessageID, "nextID": m.NextID,
+		"text": m.Text, "role": m.Role, "edit": edit, "skip": skip}, &child)
+	return child, err
+}
