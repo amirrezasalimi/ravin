@@ -1,4 +1,8 @@
-# <img src="resources/icon.png" width="48" height="48" align="center" alt=""> Ravin
+<h1 align="center">
+  <img src="resources/icon.png" width="160" height="160" alt="">
+  <br>
+  Ravin
+</h1>
 
 Ravin is a native desktop client for coding agents built around the [Agent Client Protocol (ACP)](https://agentclientprotocol.com/). [OpenCode](https://opencode.ai) is the first supported agent.
 
