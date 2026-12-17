@@ -284,7 +284,7 @@ func Run() {
 }
 
 func (a *app) readmePreview() {
-	a.cwd, a.ref = "/workspace/atlas", "main"
+	a.cwd, a.ref = "/workspace/relay", "main"
 	a.tabs[0].dir = a.cwd
 	a.tabs[0].usage = acp.Usage{Used: 32800, Size: 128000, Reported: true}
 	a.pinned["1"], a.pinned["2"] = true, true
@@ -292,8 +292,8 @@ func (a *app) readmePreview() {
 		project, title string
 		minutes        int
 	}{
-		{"atlas", "Map search", 2},
-		{"relay", "Webhook retries", 14},
+		{"relay", "Webhook retries", 2},
+		{"atlas", "Map search", 14},
 		{"orbit", "Usage dashboard", 42},
 		{"atlas", "Offline tiles", 87},
 		{"atlas", "Route planner", 160},
@@ -316,11 +316,11 @@ func (a *app) readmePreview() {
 	a.installList(sessions)
 	a.settings["1"][1].Options = []acp.Choice{{Name: "Build", Value: "Build"}, {Name: "Plan", Value: "Plan"}}
 	a.messages = []acp.Event{
-		{Role: "You", Text: "Map search feels slow when I type. Can you find the bottleneck and fix it?"},
-		{Role: "Tool", Text: "Read search.ts", Tool: &acp.Tool{Kind: "read", Status: "completed"}},
-		{Role: "Tool", Text: "Update map search", Tool: &acp.Tool{Kind: "edit", Status: "completed"}},
-		{Role: "Tool", Text: "Run search tests", Tool: &acp.Tool{Kind: "execute", Input: "bun test search", Status: "completed"}},
-		{Role: "Agent", Text: "The map sent a request on **every keystroke**. Older responses could overwrite newer results.\n\nI updated `search.ts` to cancel the previous request immediately and wait **200 ms** after you stop typing before starting the next one.\n\n```ts\nfunction onSearch(query: string) {\n  controller?.abort()\n  clearTimeout(timer)\n  if (!query.trim()) return clearMarkers()\n\n  timer = setTimeout(() => searchPlaces(query), 200)\n}\n```\n\n**All 12 tests passed**, including rapid typing and clearing the search field."},
+		{Role: "You", Text: "Webhook retries are hitting our API in bursts. Can you spread them out?"},
+		{Role: "Tool", Text: "Read retry.ts", Tool: &acp.Tool{Kind: "read", Status: "completed"}},
+		{Role: "Tool", Text: "Add jitter to webhook retries", Tool: &acp.Tool{Kind: "edit", Status: "completed"}},
+		{Role: "Tool", Text: "Run webhook tests", Tool: &acp.Tool{Kind: "execute", Input: "bun test webhooks", Status: "completed"}},
+		{Role: "Agent", Text: "Every failed webhook waited **exactly 5 seconds**, so they all retried at once.\n\nI switched `retry.ts` to **exponential backoff with jitter**. Each webhook now picks a random delay, with a ceiling that doubles on each retry up to 30 seconds.\n\n```ts\nconst MAX_DELAY = 30_000\n\nfunction retryDelay(attempt: number) {\n  const ceiling = Math.min(1000 * 2 ** attempt, MAX_DELAY)\n  return Math.floor(Math.random() * ceiling)\n}\n```\n\n**All 18 tests passed**, including the delay cap and the existing retry limit."},
 	}
 	a.windowControls = trafficLights(nil)
 	img := ui.Render(a.view, 1120, 706, 2)
