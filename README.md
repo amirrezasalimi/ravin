@@ -34,7 +34,7 @@ go build -o build/ravin .
 ./build/ravin /path/to/project
 ```
 
-[User guide](docs/guide.md) · [Plugin API](docs/plugins.md) · [Examples](examples)
+[User guide](docs/guide.md) · [Plugin API](docs/plugins.md) · [Ravin vs. Zeron plugin APIs](docs/zeron/README.md) · [Examples](examples)
 
 ## Credits
 
