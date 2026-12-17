@@ -1,5 +1,8 @@
 # Ravin LuaJIT API
 
+> [!NOTE]
+> **Lua plugins and scripting are highly experimental.** The API may change between releases, so your scripts may need updates.
+
 Install trusted `.lua` files in `~/.config/ravin/plugins/`. Each reload runs them in filename order in a fresh LuaJIT VM. Code runs with your local privileges. Keep callbacks quick; rendering and callbacks run on the UI thread. Top-level errors, invalid layout values, and failed `ready` hooks keep the previous VM active. Lua locals reset after a successful reload.
 
 ## Layout and appearance

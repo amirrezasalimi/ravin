@@ -18,6 +18,9 @@ Returning to a chat tab or refocusing Ravin checks OpenCode’s latest message p
 
 Work across project tabs, read streaming Markdown, inspect tool calls, and open a terminal beside your chat. Extend the interface with Lua plugins or expose tools over MCP. Your agent manages sessions and conversation history.
 
+> [!NOTE]
+> **Lua plugins and scripting are highly experimental.** The [plugin API](docs/plugins.md) may change between releases, so your scripts may need updates.
+
 ## Install
 
 Download a build and its SHA-256 checksum from [GitHub Releases](https://github.com/amirrezasalimi/ravin/releases). To use the OpenCode adapter, install and authenticate the `opencode` CLI and put it on your `PATH`.
