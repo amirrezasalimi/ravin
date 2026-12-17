@@ -4,15 +4,12 @@ package terminal
 import (
 	"context"
 	"io"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"charm.land/cvt"
 	uv "github.com/charmbracelet/ultraviolet"
-	"github.com/creack/pty"
 )
 
 type Size struct{ Cols, Rows int }
@@ -62,10 +59,7 @@ type Session struct {
 
 func Start(parent context.Context, dir string, size Size, draw func(Frame), exit func(error)) *Session {
 	ctx, cancel := context.WithCancel(parent)
-	shell := os.Getenv("SHELL")
-	if !filepath.IsAbs(shell) {
-		shell = "/bin/sh"
-	}
+	shell := defaultShell()
 	s := &Session{Dir: dir, Shell: filepath.Base(shell), Stop: cancel, input: make(chan Input, 256)}
 	go func() {
 		defer cancel()
@@ -86,15 +80,19 @@ func (s *Session) Send(in Input) bool {
 	}
 }
 
-func (s Size) winsize() *pty.Winsize { return &pty.Winsize{Rows: uint16(s.Rows), Cols: uint16(s.Cols)} }
+type console interface {
+	io.ReadWriteCloser
+	Resize(cols, rows int) error
+}
+
+func terminalEnv(env []string) []string {
+	return append(env, "TERM=xterm-256color", "COLORTERM=truecolor", "TERM_PROGRAM=Ravin")
+}
 
 // Only this worker touches the screen. The UI receives immutable copies at
 // most once per tick, including when a command floods the PTY with output.
 func (s *Session) run(ctx context.Context, shell string, size Size, draw func(Frame)) error {
-	cmd := exec.CommandContext(ctx, shell, "-i")
-	cmd.Dir = s.Dir
-	cmd.Env = append(cmd.Environ(), "TERM=xterm-256color", "COLORTERM=truecolor", "TERM_PROGRAM=Ravin")
-	master, err := pty.StartWithSize(cmd, size.winsize())
+	master, waitShell, err := startShell(ctx, shell, s.Dir, size)
 	if err != nil {
 		return err
 	}
@@ -114,6 +112,8 @@ func (s *Session) run(ctx context.Context, shell string, size Size, draw func(Fr
 				select {
 				case output <- b[:n]:
 				case <-ctx.Done():
+					// ConPTY can block during close until its final output is read.
+					io.Copy(io.Discard, master)
 					return
 				}
 			}
@@ -123,7 +123,7 @@ func (s *Session) run(ctx context.Context, shell string, size Size, draw func(Fr
 		}
 	}()
 	wait := make(chan error, 1)
-	go func() { wait <- cmd.Wait() }()
+	go func() { wait <- waitShell() }()
 	stop := context.AfterFunc(ctx, func() { master.Close() })
 	defer stop()
 	tick := time.NewTicker(time.Second / 60)
@@ -147,7 +147,7 @@ func (s *Session) run(ctx context.Context, shell string, size Size, draw func(Fr
 		case in := <-s.input:
 			switch {
 			case in.Cols > 0 && in.Rows > 0:
-				if pty.Setsize(master, in.Size.winsize()) == nil {
+				if master.Resize(in.Cols, in.Rows) == nil {
 					v.Resize(in.Cols, in.Rows)
 				}
 			case in.Scroll != 0:

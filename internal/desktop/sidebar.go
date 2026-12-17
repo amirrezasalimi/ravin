@@ -75,11 +75,6 @@ func (a *app) sidebar(c *ui.Context) {
 					}
 				}
 			},
-			"pullRequests": func(widget) {
-				if nav(c, "pull-request", "Pull requests", a.page == "Pull requests") {
-					a.page = "Pull requests"
-				}
-			},
 			"pages": func(widget) {
 				for _, name := range a.lua.Pages {
 					if nav(c.Key(name), "grid", name, a.page == name) {

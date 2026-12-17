@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"runtime"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,6 +27,9 @@ type appRelease struct {
 }
 
 type updateState struct {
+	checking, failed        bool
+	checked                 time.Time
+	etag                    string
 	release                 *appRelease
 	open, installing, ready bool
 	cancel                  context.CancelFunc
@@ -79,43 +83,148 @@ func installerName(version string) string {
 	}
 }
 
+func supportsUpdates() bool {
+	_, ok := releaseNumbers(mygo.App.Version())
+	return ok && releaseTarget() != "" && !mygo.IsDev()
+}
+
+func (a *app) aboutSettings(c *ui.Context) {
+	version := mygo.App.Version()
+	if version == "" {
+		version = "Development build"
+	}
+	platform := map[string]string{"darwin": "macOS", "windows": "Windows", "linux": "Linux"}[runtime.GOOS]
+	build := platform + " · " + runtime.GOARCH + " · " + runtime.Version()
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, s := range info.Settings {
+			if s.Key == "vcs.revision" && len(s.Value) >= 7 {
+				build += " · " + s.Value[:7]
+			}
+		}
+	}
+	setting(c, "Ravin "+version, build, func() {
+		if chip(c.Key("copyVersion"), "Copy version info").Clicked() {
+			c.WriteClipboard("Ravin " + version + "\n" + build)
+			a.notice, a.noticeUntil = "Version info copied", time.Now().Add(2*time.Second)
+		}
+	})
+	heading := func(text string) {
+		ui.Text(c, text).Padding(16, 16, 4).FontSize(12).Bold().TextColor(muted)
+	}
+	const repo = "https://github.com/" + releaseRepo
+	open := func(url string) {
+		go func() {
+			if err := mygo.Shell.OpenExternal(url); err != nil {
+				a.update(func() { a.notice, a.noticeUntil = "Couldn't open the link", time.Now().Add(3*time.Second) })
+			}
+		}()
+	}
+	heading("Updates")
+	u := &a.updates
+	title, detail, button := "Stable releases", "Checks on launch and every 30 minutes.", "Check for updates"
+	do := a.checkRelease
+	switch {
+	case u.ready:
+		title, detail, button = "Ravin "+u.release.version+" is ready", "Restart to finish updating.", "Restart"
+		do = func() { mygo.App.Relaunch() }
+		if a.busy || a.turn != nil {
+			detail, do = "Wait for the agent to finish before restarting.", nil
+		}
+	case u.installing:
+		title, detail, button = "Updating Ravin", fmt.Sprintf("Downloading · %d%%", u.progress), "Details"
+		if u.progress >= 100 {
+			detail = "Verifying and installing…"
+		}
+		do = func() { u.open = true }
+	case u.checking:
+		title, button, do = "Checking for updates…", "", nil
+	case u.release != nil:
+		title, detail, button = "Ravin "+u.release.version+" is available", "Review release notes before updating.", "View update"
+		if u.problem != "" {
+			detail, button = u.problem, "Retry"
+		}
+		do = func() { u.open = true }
+	case !supportsUpdates():
+		title, detail, button = "Manual updates", "Automatic updates require a supported release build.", "View releases"
+		do = func() { open(repo + "/releases") }
+	case u.failed:
+		title, detail, button = "Couldn't check for updates", "Check your connection and try again.", "Try again"
+	case !u.checked.IsZero():
+		title, detail = "Ravin is up to date", "Last checked "+u.checked.Format("Jan 2 at 15:04")+" · Checks every 30 minutes."
+	}
+	setting(c, title, detail, func() {
+		if button == "" {
+			ui.Spinner(c).Size(16, 16).Label(title)
+		} else if chip(c.Key("checkRelease"), button).Disabled(do == nil).Clicked() && do != nil {
+			do()
+		}
+	})
+	if u.installing {
+		ui.Progress(c, float64(u.progress)/100).FillWidth()
+	}
+	heading("Links")
+	setting(c, "Release notes", "See what changed in each version.", func() {
+		if chip(c.Key("notes"), "Open").Clicked() {
+			open(repo + "/releases")
+		}
+	})
+	setting(c, "Ravin on GitHub", "Source code, documentation and issues.", func() {
+		if chip(c.Key("website"), "Open").Clicked() {
+			open(repo)
+		}
+	})
+}
+
 func (a *app) watchReleases() {
-	current, ok := releaseNumbers(mygo.App.Version())
-	target := releaseTarget()
-	if !ok || target == "" || mygo.IsDev() {
+	if !supportsUpdates() {
 		return
 	}
-	ticker := time.NewTicker(30 * time.Minute)
-	defer ticker.Stop()
-	var etag string
-	for {
+	a.checkRelease()
+	go func() {
+		ticker := time.NewTicker(30 * time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-a.ctx.Done():
+				return
+			case <-ticker.C:
+				a.update(a.checkRelease)
+			}
+		}
+	}()
+}
+
+func (a *app) checkRelease() {
+	u := &a.updates
+	if u.checking || u.installing || u.ready || !supportsUpdates() {
+		return
+	}
+	u.checking = true
+	current, _ := releaseNumbers(mygo.App.Version())
+	etag, previous := u.etag, u.release
+	go func() {
 		ctx, cancel := context.WithTimeout(a.ctx, 30*time.Second)
-		release, next, changed := latestRelease(ctx, current, target, etag)
-		cancel()
-		if changed {
-			etag = next
-			a.update(func() {
-				u := &a.updates
-				if u.installing || u.ready {
-					return
-				}
+		defer cancel()
+		release, next, ok := latestRelease(ctx, current, releaseTarget(), etag, previous)
+		a.update(func() {
+			u.checking, u.failed = false, !ok
+			if !ok || u.installing || u.ready {
+				return
+			}
+			u.checked, u.etag = time.Now(), next
+			if release != previous {
 				u.release, u.problem = release, ""
 				if release == nil {
 					u.open = false
 				}
-			})
-		}
-		select {
-		case <-a.ctx.Done():
-			return
-		case <-ticker.C:
-		}
-	}
+			}
+		})
+	}()
 }
 
 // GitHub supplies the notes and available packages. Only MyGo's signed
 // platform feed may supply an in-place update. Keep the last result offline.
-func latestRelease(ctx context.Context, current []int, target, etag string) (*appRelease, string, bool) {
+func latestRelease(ctx context.Context, current []int, target, etag string, previous *appRelease) (*appRelease, string, bool) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/repos/"+releaseRepo+"/releases/latest", nil)
 	if err != nil {
 		return nil, "", false
@@ -128,6 +237,9 @@ func latestRelease(ctx context.Context, current []int, target, etag string) (*ap
 		return nil, "", false
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotModified && etag != "" {
+		return previous, etag, true
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, "", false
 	}
@@ -142,7 +254,10 @@ func latestRelease(ctx context.Context, current []int, target, etag string) (*ap
 	}
 	next := resp.Header.Get("ETag")
 	numbers, ok := releaseNumbers(data.Tag)
-	if !ok || slices.Compare(numbers, current) <= 0 {
+	if !ok {
+		return nil, "", false
+	}
+	if slices.Compare(numbers, current) <= 0 {
 		return nil, next, true
 	}
 	version := strings.TrimPrefix(data.Tag, "v")
@@ -165,7 +280,7 @@ func latestRelease(ctx context.Context, current []int, target, etag string) (*ap
 		r.signed = up
 	}
 	if r.download == "" && r.signed == nil {
-		return nil, next, true
+		return nil, "", false
 	}
 	return r, next, true
 }

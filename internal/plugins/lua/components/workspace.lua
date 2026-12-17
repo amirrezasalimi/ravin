@@ -19,9 +19,6 @@ ravin.component('dock',function()
   return ui.group({native('above'),native('composer'),native('below')})
 end)
 
-ravin.component('workspacePage',function(ctx)
-  local items={native('header')}
-  if ctx.page=='Pull requests' then table.insert(items,native('pullRequests'))
-  else table.insert(items,native('page')) end
-  return ui.group(items)
+ravin.component('workspacePage',function()
+  return ui.group({native('header'),native('page')})
 end)

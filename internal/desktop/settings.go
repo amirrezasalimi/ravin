@@ -193,6 +193,8 @@ func (a *app) settingsControls(c *ui.Context) {
 
 func (a *app) nativeSection(c *ui.Context) {
 	switch a.section {
+	case "About & updates":
+		a.aboutSettings(c)
 	case "Themes":
 		a.themeList(c)
 	case "Activity":
@@ -400,18 +402,6 @@ func (a *app) workspacePage(c *ui.Context) {
 						a.page = ""
 					}
 				})
-			},
-			"pullRequests": func(widget) {
-				ui.Text(c, "Use GitHub CLI to open the current repository’s pull requests.").TextColor(muted)
-				if chip(c, "Open pull requests").Clicked() {
-					go func() {
-						cmd := background.Command("gh", "pr", "list", "--web")
-						cmd.Dir = a.cwd
-						if err := cmd.Run(); err != nil {
-							a.update(func() { a.page = ""; a.problem = err.Error() })
-						}
-					}()
-				}
 			},
 			"page": func(widget) {
 				if i := slices.Index(a.lua.Pages, a.page); i >= 0 {

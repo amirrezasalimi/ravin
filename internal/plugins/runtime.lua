@@ -64,7 +64,6 @@ function v.emit(name,s)
 end
 function v.page(name,render)
   valid(name)
-  assert(name~='Pull requests','built-in page name')
   for _,label in ipairs(v.pages) do assert(label~=name,'duplicate page name') end
   table.insert(v.pages,name)
   local slot='page'..#v.pages

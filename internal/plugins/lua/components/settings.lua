@@ -1,6 +1,6 @@
 local ui=ravin.ui
 ravin.sections={
-  {'Personal','General','Appearance','Activity','Voice','Files','Shortcuts'},
+  {'Personal','General','Appearance','Activity','Files','Shortcuts'},
   {'Devices','Providers','MCP','Devices','Projects'},
   {'Customize','Plugins','Themes','Templates'},
   {'Ravin','About & updates'}
@@ -38,8 +38,7 @@ ravin.component('settingsControls',function(ctx)
         end)
       }),
       toggle('compact','Compact mode','Hide tool activity in chats.'),
-      toggle('escape','Stop agent with Escape','When no dialog or menu is open.'),
-      toggle('voice','Show dictation shortcut','Show the microphone in the composer.')
+      toggle('escape','Stop agent with Escape','When no dialog or menu is open.')
     })
   elseif ctx.section=='Appearance' then
     return ui.group({
@@ -62,8 +61,6 @@ ravin.component('settingsControls',function(ctx)
       }))
     end
     return ui.group(rows)
-  elseif ctx.section=='Voice' then
-    return toggle('voice','Dictation shortcut','Focus the prompt and use macOS Dictation with the configured system shortcut.')
   elseif ctx.section=='Activity' then
     return ui.group({toggle('compact','Compact mode','Hide tools in the transcript.'),ui.native('section')})
   end

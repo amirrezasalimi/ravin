@@ -2,7 +2,13 @@
 
 Ravin connects to coding agents through the Agent Client Protocol (ACP). OpenCode is the first supported agent. The available controls depend on the capabilities of the selected agent and its adapter.
 
+## Tabs
+
+Drag a tab onto another to reorder it. Middle-click to close a tab, or right-click to close that tab, the others, or all tabs on either side. Closing the last tab opens a new chat. With a tab focused, use Left and Right to switch tabs or Home and End to jump to the first or last tab.
+
 ## Updates
+
+Open **Settings → About & updates** to copy version and platform details, check for a stable release, review update progress, or restart after installation. You can also open the release notes and project repository here.
 
 Packaged builds check GitHub’s latest stable release on launch and every 30 minutes. A download icon appears beside the sidebar’s **Settings** gear when a newer build is available for your platform. Click it to read the release notes. The check sends no chat or project content.
 

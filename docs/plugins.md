@@ -74,8 +74,8 @@ See [the bundled layouts](../internal/plugins/lua/components) for exact parts an
 | Views | Native parts, in view order |
 | --- | --- |
 | `toolbar` | sidebar, navigation, menu, tabs, extensions, actions, files |
-| `sidebar` | settings, new, search, pullRequests, pages, extensions, sessions, source, account |
-| `files` / `workspacePage` | extensions, header, folder, entries / header, pullRequests, page |
+| `sidebar` | settings, new, search, pages, extensions, sessions, source, account |
+| `files` / `workspacePage` | extensions, header, folder, entries / header, page |
 | `dock` / `composer` | above, composer, below / add, prompt, voice, send |
 | `status` / `contextUsage` | permissions, project, picker, usage, quota / ordinary widgets |
 | `providerQuota` | refresh, accounts |

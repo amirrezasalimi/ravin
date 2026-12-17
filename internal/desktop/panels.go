@@ -553,7 +553,7 @@ func (a *app) applyAction(result string) error {
 		if err := json.Unmarshal(e.Value, &page); err != nil {
 			return err
 		}
-		if page == "" || page == "Pull requests" || slices.Contains(a.lua.Pages, page) {
+		if page == "" || slices.Contains(a.lua.Pages, page) {
 			a.preferences = false
 			a.page = page
 			return nil

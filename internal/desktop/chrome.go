@@ -253,15 +253,52 @@ func (a *app) bar(c *ui.Context) {
 	})
 }
 
+type draggedTab int
+
 func (a *app) tabStrip(c *ui.Context) {
-	closing := -1
+	var change func()
+	locked := a.busy || a.turn != nil
+	focusIndex := -1
+	var targets []ui.Element
 	ui.ScrollHorizontal(c).MarginLeft(7).Height(32).Grow(1).MinWidth(0).Gap(4).Scrollbars(false).AlignItems(ui.Center).Children(func() {
 		for i, t := range a.tabs {
-			tab := ui.Row(c.Key(t.key)).Height(28).Width(220).Shrink(0).Gap(2).PaddingX(4).Radius(8).AlignItems(ui.Center)
+			tab := ui.Row(c.Key(t.key)).Height(28).Shrink(0).Gap(6).PaddingX(4).Radius(8).AlignItems(ui.Center)
+			targets = append(targets, tab)
+			active := i == a.current && a.loading == nil
+			tab.Focusable().Selected(active).Cursor(ui.CursorPointer)
+			if !locked {
+				tab.Drag(draggedTab(t.key))
+				if key, ok := ui.DragOver[draggedTab](tab); ok && int(key) != t.key {
+					tab.Border(1, ink.Alpha(.45))
+				}
+				if key, ok := ui.Drop[draggedTab](tab); ok {
+					for from, src := range a.tabs {
+						if src.key == int(key) {
+							change = func() { a.moveTab(from, i); a.reveal = true }
+							break
+						}
+					}
+				}
+				if button, down := tab.PressedButton(); down && button == 2 {
+					change = func() { a.closeTab(i) }
+				}
+				if tab.Focused() {
+					switch {
+					case tab.Shortcut(0, ui.KeyLeft):
+						focusIndex = (i + len(a.tabs) - 1) % len(a.tabs)
+					case tab.Shortcut(0, ui.KeyRight):
+						focusIndex = (i + 1) % len(a.tabs)
+					case tab.Shortcut(0, ui.KeyHome):
+						focusIndex = 0
+					case tab.Shortcut(0, ui.KeyEnd):
+						focusIndex = len(a.tabs) - 1
+					}
+				}
+			}
 			if !a.reducedMotion {
 				tab.Transition(ui.ElementTransition{Colors: true, Duration: 120 * time.Millisecond})
 			}
-			if i == a.current && a.loading == nil {
+			if active {
 				tab.Background(glass)
 				if a.reveal {
 					tab.ScrollIntoView()
@@ -284,17 +321,25 @@ func (a *app) tabStrip(c *ui.Context) {
 						}
 					}
 				}
-				data := props{"key": t.key, "kind": t.kind, "ref": t.ref, "data": t.data, "title": title, "id": t.id, "active": i == a.current, "cwd": t.dir}
+				width, _ := c.MeasureText(0, ui.Span{Text: title, Size: 12.5, Weight: 550})
+				tab.Width(60 + min(160, width+4)).Tooltip(title + "\n" + t.dir).Label(title)
+				data := props{"key": t.key, "kind": t.kind, "ref": t.ref, "data": t.data, "title": title, "id": t.id, "active": active, "cwd": t.dir}
 				tab.ContextMenu(func(m *ui.Menu) {
-					if i > 0 && m.Item("Move left").Chosen() {
-						a.moveTab(i, i-1)
+					if m.Item("Close tab").Icon(menuIcon("close")).Disabled(locked).Chosen() {
+						change = func() { a.closeTab(i) }
 					}
-					if i+1 < len(a.tabs) && m.Item("Move right").Chosen() {
-						a.moveTab(i, i+1)
+					if m.Item("Close other tabs").Disabled(locked || len(a.tabs) == 1).Chosen() {
+						change = func() { a.closeAround(i, true, true) }
+					}
+					if m.Item("Close tabs to the left").Disabled(locked || i == 0).Chosen() {
+						change = func() { a.closeAround(i, true, false) }
+					}
+					if m.Item("Close tabs to the right").Disabled(locked || i == len(a.tabs)-1).Chosen() {
+						change = func() { a.closeAround(i, false, true) }
 					}
 					a.pluginMenu(c, m, "tab", data)
 				})
-				selectTab := ui.Row(c.Key("select")).Grow(1).MinWidth(0).Height(28).AlignItems(ui.Center).Gap(6).Tooltip(title + "\n" + t.dir).Label(title).Focusable().Cursor(ui.CursorPointer)
+				selectTab := ui.Row(c.Key("select")).Grow(1).MinWidth(0).Height(28).AlignItems(ui.Center).Gap(6)
 				selectTab.Children(func() {
 					a.surface(c, "tabRow", data, func() {
 						if t.kind != "" {
@@ -302,17 +347,25 @@ func (a *app) tabStrip(c *ui.Context) {
 						} else {
 							a.badge(c, t.dir, 20)
 						}
-						fadingTitle(c, title, ink)
+						color := muted
+						if active || tab.Hovered() {
+							color = ink
+						}
+						fadingTitle(c, title, color)
 					})
 				})
-				if selectTab.Clicked() && !a.busy {
+				if tab.Clicked() && !locked {
 					a.page = ""
 					a.preferences = false
 					a.activate(i)
 				}
-				ui.Row(c).Size(22, 22).Children(func() {
-					if len(a.tabs) > 1 && tab.Hovered() && iconAction(c, "close", "Close tab", a.busy, 22, 16) {
-						closing = i
+				ui.Row(c).Size(20, 20).Center().Children(func() {
+					if tab.Hovered() {
+						if iconAction(c, "close", "Close tab", locked, 20, 12) {
+							change = func() { a.closeTab(i) }
+						}
+					} else if active && a.turn != nil {
+						ui.Spinner(c).Size(12, 12).Label("Working")
 					}
 				})
 			})
@@ -329,8 +382,12 @@ func (a *app) tabStrip(c *ui.Context) {
 		ui.Row(c).Grow(1).FillHeight().DragWindow()
 	})
 	ui.Row(c).Width(24).FillHeight().DragWindow()
-	if closing >= 0 {
-		a.closeTab(closing)
+	if change != nil {
+		change()
+	} else if focusIndex >= 0 {
+		targets[focusIndex].Focus().ScrollIntoView()
+		a.page, a.preferences = "", false
+		a.activate(focusIndex)
 	}
 }
 

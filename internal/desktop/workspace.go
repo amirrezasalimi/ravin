@@ -192,23 +192,43 @@ func (a *app) navigate(step int) {
 }
 
 func (a *app) closeTab(i int) {
-	if a.busy {
+	if a.busy || a.turn != nil {
 		return
 	}
+	if i == a.current {
+		if len(a.tabs) == 1 {
+			a.newTab()
+		} else if i+1 < len(a.tabs) {
+			a.activate(i + 1)
+		} else {
+			a.activate(i - 1)
+		}
+	}
+	a.removeTab(i)
+}
+
+// Close a range around keep without activating intermediate sessions.
+func (a *app) closeAround(keep int, left, right bool) {
+	if a.busy || a.turn != nil {
+		return
+	}
+	if (left && a.current < keep) || (right && a.current > keep) {
+		a.activate(keep)
+	}
+	for i := len(a.tabs) - 1; i >= 0; i-- {
+		if (left && i < keep) || (right && i > keep) {
+			a.removeTab(i)
+		}
+	}
+	a.reveal = true
+}
+
+func (a *app) removeTab(i int) {
 	key := a.tabs[i].key
 	a.closeQueue(a.tabs[i].id)
 	a.hook("tab.close", fmt.Sprint(key))
 	if p := a.tabs[i].pages; p != nil && p.cancel != nil {
 		p.cancel()
-	}
-	if i == a.current {
-		if len(a.tabs) == 1 {
-			a.newTab()
-		} else if i > 0 {
-			a.activate(i - 1)
-		} else {
-			a.activate(1)
-		}
 	}
 	a.tabs = append(a.tabs[:i], a.tabs[i+1:]...)
 	a.workspaceDirty = true

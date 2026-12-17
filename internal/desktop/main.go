@@ -104,7 +104,7 @@ func Run() {
 			a.windowControls = trafficLights(w)
 		}
 		a.update = w.Update
-		go a.watchReleases()
+		a.watchReleases()
 		w.OnClose(func(e *mygo.CloseEvent) {
 			if a.updates.installing {
 				e.PreventDefault()
