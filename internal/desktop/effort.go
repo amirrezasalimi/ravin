@@ -22,18 +22,22 @@ func (a *app) effortSlider(c *ui.Context, s acp.Selector) {
 		}
 	}
 	ui.Text(c, "REASONING").TextColor(faint).FontSize(11)
-	if !a.dragEffort && !a.busy {
-		a.effort = float64(idx)
+	idxShown := idx
+	if a.dragEffort {
+		idxShown = min(n-1, max(0, int(math.Round(a.effort))))
 	}
-	current := min(n-1, max(0, int(math.Round(a.effort))))
-	ui.Text(c, s.Options[current].Name).TextColor(ink).FontWeight(500).FontSize(12)
+	ui.Text(c, s.Options[idxShown].Name).TextColor(ink).FontWeight(500).FontSize(12)
 	if n < 2 {
 		return
 	}
 	slider := ui.SliderBase(c.Key(s.ID), &a.effort, 0, float64(n-1)).Step(1).FillWidth().Height(24).PaddingX(11).Label("Reasoning").Disabled(a.busy)
+	// Changed applies pending input to the binding. Sync from ACP only when idle.
 	changed := slider.Changed() || a.dragEffort
+	if !changed && !a.busy {
+		a.effort = float64(idx)
+	}
 	a.dragEffort = slider.Pressed() || slider.Dragging()
-	current = min(n-1, max(0, int(math.Round(a.effort))))
+	current := min(n-1, max(0, int(math.Round(a.effort))))
 	if changed && !a.dragEffort && current != idx && !a.busy {
 		a.configure(s, s.Options[current])
 	}

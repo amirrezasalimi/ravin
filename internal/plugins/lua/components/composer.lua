@@ -11,6 +11,6 @@ end)
 ravin.component('status',function(ctx)
   return ui.group({
     native('permissions'),native('project'),ui.spacer(),
-    native('picker'),native('usage')
+    native('picker'),native('usage'),native('quota')
   })
 end)

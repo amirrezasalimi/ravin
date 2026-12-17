@@ -14,6 +14,8 @@ import (
 )
 
 type chatTab struct {
+	compactSince, compactUntil   time.Time
+	summaries                    map[string]*bool
 	selectionStart, selectionEnd int
 	restoreCaret                 bool
 	chips                        []draftChip
@@ -85,6 +87,10 @@ func (a *app) findTab(id string) int {
 
 func (a *app) bindSession(id string) {
 	a.initWorkspace()
+	if t := &a.tabs[a.current]; t.id != id {
+		t.compactSince, t.compactUntil = time.Time{}, time.Time{}
+		t.summaries = nil
+	}
 	a.sid = id
 	a.tabs[a.current].id = id
 	a.workspaceDirty = true
@@ -161,6 +167,7 @@ func (a *app) restore(i int) {
 	a.problem = ""
 	a.reveal = true
 	a.follow = t.list == nil
+	a.scheduleLatest()
 	a.warmTab()
 	a.notify("tab.activated", props{"key": t.key, "kind": t.kind, "cwd": t.dir, "session": t.id})
 	a.hook("session", a.sid)

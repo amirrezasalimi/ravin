@@ -96,27 +96,31 @@ func (a *app) contextRing(c *ui.Context) {
 		if !a.reducedMotion {
 			shown = anchor.Animate("used", fraction, 160*time.Millisecond)
 		}
-		anchor.Draw(func(p *ui.Painter, r ui.Rect) {
-			x, y := r.X+r.W/2, r.Y+r.H/2
-			p.Stroke(ui.Rect{X: x - 6, Y: y - 6, W: 12, H: 12}, ink.Alpha(.17), 6, 1.5)
-			if shown <= 0 {
-				return
-			}
-			var points [49][2]float32
-			n := max(1, int(math.Ceil(48*float64(shown))))
-			for i := 0; i <= n; i++ {
-				s, cos := math.Sincos(2 * math.Pi * float64(shown) * float64(i) / float64(n))
-				points[i] = [2]float32{x + 5.25*float32(s), y - 5.25*float32(cos)}
-			}
-			p.StrokePolyline(points[:n+1], 1.5, color)
-			for _, i := range []int{0, n} {
-				p.Fill(ui.Rect{X: points[i][0] - .75, Y: points[i][1] - .75, W: 1.5, H: 1.5}, color, .75)
-			}
-		})
+		drawRing(anchor, shown, color)
 		ui.TooltipBase(c, anchor, func(tip ui.Element) {
 			tip.AttachTo(anchor, ui.AnchorTopRight, ui.AnchorBottomRight).MarginBottom(8)
 			a.usageCard(c, tip)
 		})
+	})
+}
+
+func drawRing(anchor ui.Element, shown float32, color ui.Color) {
+	anchor.Draw(func(p *ui.Painter, r ui.Rect) {
+		x, y := r.X+r.W/2, r.Y+r.H/2
+		p.Stroke(ui.Rect{X: x - 6, Y: y - 6, W: 12, H: 12}, ink.Alpha(.17), 6, 1.5)
+		if shown <= 0 {
+			return
+		}
+		var points [49][2]float32
+		n := max(1, int(math.Ceil(48*float64(shown))))
+		for i := 0; i <= n; i++ {
+			s, cos := math.Sincos(2 * math.Pi * float64(shown) * float64(i) / float64(n))
+			points[i] = [2]float32{x + 5.25*float32(s), y - 5.25*float32(cos)}
+		}
+		p.StrokePolyline(points[:n+1], 1.5, color)
+		for _, i := range []int{0, n} {
+			p.Fill(ui.Rect{X: points[i][0] - .75, Y: points[i][1] - .75, W: 1.5, H: 1.5}, color, .75)
+		}
 	})
 }
 

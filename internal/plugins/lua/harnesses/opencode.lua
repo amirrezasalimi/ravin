@@ -20,6 +20,99 @@ local function modelID(m)
   end
 end
 
+function operations.compact(req,run,json)
+  local raw,err=run({'api','post',session(req.id)..'/compact','--data','{}'})
+  assert(raw,err)
+  local item=json.decode(raw).data
+  assert(item and item.type=='compaction' and item.sessionID==req.id,'invalid compaction response')
+  -- The inbox receipt precedes the actual compaction message. Both times
+  -- come from the service, so a previous summary cannot satisfy this request.
+  return item.time.created
+end
+
+-- Connections are in resolver order: the first one is active. Only ask
+-- for public integration metadata, never the stored credential values.
+function operations.quota(req,run,json)
+  local provider,model=req.model:match('^([^/]+)/(.+)$')
+  local q={provider=provider or '',accounts={},meters={}}
+  if not provider then q.note='Select a model to see its quota.'; return q end
+  local integration
+  for _,p in ipairs(get(run,json,'/api/provider')) do
+    if p.id==provider then integration=p.integrationID; q.provider=p.name or provider; break end
+  end
+  if not integration then q.note='No account or quota reported for this provider.'; return q end
+  local info=get(run,json,'/api/integration/'..escape(integration))
+  local connections=info.connections or {}
+  for i,c in ipairs(connections) do
+    table.insert(q.accounts,{id=c.id,label=c.label or c.name,active=i==1,readOnly=c.type~='credential'})
+  end
+  local function meter(label,remaining,reset)
+    table.insert(q.meters,{label=label,remaining=math.min(100,math.max(0,remaining)),resetsAt=reset})
+  end
+  if integration=='opencode' then
+    local raw=run({'api','get','/api/experimental/usage/limits'})
+    if not raw then q.note='Could not refresh workspace limits.'; return q end
+    local limits=json.decode(raw).data or {}
+    if provider=='opencode-go' and limits.go then
+      for _,k in ipairs({'rolling','weekly','monthly'}) do
+        local m=limits.go[k]
+        if m then meter(k:gsub('^%l',string.upper),m.limited and 0 or 100-m.percent,m.resetsAt) end
+      end
+    end
+    for _,b in ipairs(limits.budgets or {}) do
+      local spent
+      if b.coverage=='all' and provider~='opencode-go' then spent=b.spent
+      else
+        for _,m in ipairs(b.models or {}) do
+          if m.providerID==provider and m.modelID==model then spent=b.per=='model' and (m.spent or 0) or b.spent end
+        end
+      end
+      if spent then
+        meter(b.shared and 'Shared budget' or b.per=='model' and 'Model budget' or 'Workspace budget',
+          b.limit>0 and 100*(1-spent/b.limit) or 0,b.resetsAt)
+      end
+    end
+  elseif integration=='openai' and #connections>0 then
+    q.usageURL='https://chatgpt.com/codex/settings/usage'
+    local raw=run({'api','post','/api/rpc/ravin-quota/read','--data','{"input":{}}'})
+    local output=raw and json.decode(raw).output
+    if not output then q.note='ChatGPT limits require the Ravin quota plugin in OpenCode.'
+    else
+      local byID={}
+      for _,result in ipairs(output.accounts or {output}) do
+        if result.id then byID[result.id]=result end
+      end
+      for i,account in ipairs(q.accounts) do
+        local result=byID[account.id]
+        if result then
+          account.note=result.note
+          account.meters=result.meters
+          if account.active then
+            q.note=result.shared and 'For live limits, connect OpenAI with a legacy Codex sign-in in OpenCode.' or result.note
+            for _,m in ipairs(result.meters or {}) do meter(m.label,m.remaining,m.resetsAt) end
+          end
+        elseif connections[i].method=='oauth' then
+          account.note='Quota unavailable'
+        else
+          account.note='API key · No subscription quota'
+        end
+      end
+    end
+  end
+  return q
+end
+
+function operations.activateAccount(req,run)
+  local raw,err=run({'api','post','/api/credential/'..escape(req.id)..'/activate'})
+  assert(raw,err)
+  return true
+end
+function operations.renameAccount(req,run,json)
+  local raw,err=run({'api','patch','/api/credential/'..escape(req.id),'--data',json.encode({label=req.label})})
+  assert(raw,err)
+  return true
+end
+
 function operations.reload(_,run)
   -- location.reload returns 204 with no JSON body.
   local raw,err=run({'api','post','/api/location/reload'})
@@ -66,6 +159,12 @@ end
 
 function operations.models(_,run,json)
   local models={}
+  local default
+  local rawDefault=run({'api','get','/api/model/default'})
+  if rawDefault then
+    local ok,result=pcall(json.decode,rawDefault)
+    if ok and type(result)=='table' then default=modelID(result.data) end
+  end
   local raw=run({'api','get','/api/model'})
   if raw then
     local ok,catalog=pcall(json.decode,raw)
@@ -73,8 +172,17 @@ function operations.models(_,run,json)
       for _,m in ipairs(catalog.data) do
         local id=modelID(m)
         if m.enabled and id then
+          local effort,seen={},{}
+          for _,v in ipairs(m.variants or {}) do
+            if v.id and not seen[v.id] then
+              seen[v.id]=true
+              table.insert(effort,{value=v.id,name=v.id})
+            end
+          end
+          -- ACP uses "default" to clear a variant override.
+          if #effort>0 and not seen.default then table.insert(effort,{value='default',name='Default'}) end
           table.insert(models,{value=id,name=m.name and m.name~='' and m.name or m.id,
-            contextWindow=(m.limit or {}).context})
+            contextWindow=(m.limit or {}).context,default=id==default,effort=effort})
         end
       end
     end
@@ -144,17 +252,25 @@ function operations.history(req,run,json)
   if req.cursor~='' then query='limit=24&cursor='..escape(req.cursor) end
   local messages,older=get(run,json,session(req.id)..'/message?'..query)
   assert(older=='' or older~=req.cursor,'repeated message cursor')
-  local events,usage={},nil
+  local events,usage,pending={},nil,nil
   -- Cursor order is descending; present each page oldest first.
   for i=#messages,1,-1 do
     local m=messages[i]
     local function emit(role,text,call)
-      if call or (text and text~='') then
+      if call or role=='Compaction' or (text and text~='') then
         table.insert(events,{messageID=m.id,nextID=(messages[i-1] or {}).id,
           millis=(m.time or {}).created,role=role,text=text,tool=call})
       end
     end
-    if m.type=='user' then emit('You',m.text)
+    if m.type=='user' then
+      emit('You',m.text)
+      pending=m.text and m.text~='' and events[#events] or nil
+    elseif m.type=='idle' then
+      if pending and m.outcome=='failed' then pending.failedPrompt=true end
+      pending=nil
+    elseif m.type=='compaction' then
+      emit('Compaction',m.status=='failed' and (m.error or {}).message or m.summary or '')
+      events[#events].compaction=m.status
     elseif m.type=='assistant' then
       local current=generation(m)
       usage=current or usage
@@ -162,6 +278,7 @@ function operations.history(req,run,json)
       for _,part in ipairs(m.content or {}) do
         if part.type=='text' and part.text and part.text~='' then
           emit('Agent',part.text)
+          pending=nil
           lastText=events[#events]
         elseif part.type=='reasoning' then emit('Thought',part.text)
         elseif part.type=='tool' then emit('Tool',part.name,tool(part)) end
@@ -238,7 +355,7 @@ end
 ravin.adapter('opencode',{
   name='OpenCode',args={'acp'},operations=operations,
   icon='opencode',
-  roles={mode='mode',model='model',thought_level='effort',permission='permissions',permissions='permissions'},
+  roles={mode='mode',model='model',thought_level='effort',effort='effort',permission='permissions',permissions='permissions'},
   modelInfo=function(id,label)
     local source=id:match('^([^/]+)/') or ''
     local prefix=source..' / '

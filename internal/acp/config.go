@@ -3,7 +3,9 @@ package acp
 // The agent owns the option inventory. A model change may replace other
 // controls, so publish whole snapshots rather than patching effort locally.
 type Choice struct {
-	ContextWindow            int64 `json:"-"`
+	Default                  bool     `json:"-"`
+	Effort                   []Choice `json:"-"`
+	ContextWindow            int64    `json:"-"`
 	Value, Name, Description string
 	Options                  []Choice
 }

@@ -64,7 +64,7 @@ v.install(function(json,slots,panels,views,pipelines)
     if not next(places) then return root end
     return apply(name,walk(root))
   end
-  for _,name in ipairs({'home','conversation','preferences','pageScreen','sessionRow','tabRow','fileRow','activityItem','wallpaper','pickerScreen','composerContext','commandPalette','sidebarScreen','fileScreen','inlineEditor','activityGroup','projectPicker','usageCard','slashMenu','notification'}) do
+  for _,name in ipairs({'home','conversation','preferences','pageScreen','sessionRow','tabRow','fileRow','activityItem','wallpaper','pickerScreen','composerContext','commandPalette','sidebarScreen','fileScreen','inlineEditor','activityGroup','projectPicker','usageCard','quotaCard','slashMenu','notification'}) do
     v.component(name,function() return ui.native('body') end)
   end
   function v.slot(name,ctx)

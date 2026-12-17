@@ -2,6 +2,14 @@
 
 Ravin is a native desktop client for coding agents built around the [Agent Client Protocol (ACP)](https://agentclientprotocol.com/). [OpenCode](https://opencode.ai) is the first supported agent.
 
+Use `/compact` in an idle OpenCode chat to summarize context while keeping the transcript visible. Expand **Context compacted** to read OpenCode’s summary when available. Choose **Compact model** in the model picker to set OpenCode’s global summary model.
+
+When the agent [asks questions](docs/guide.md#agent-questions), answer one step at a time in the composer. The [Lua layouts](internal/plugins/lua/components/questions.lua) can be overridden by plugins.
+
+Click the second ring beside context usage to see [provider quota and accounts](docs/guide.md#provider-quota-and-accounts). Each Codex account shows its own limits when available. ChatGPT sharing accounts link to the usage dashboard. Switch accounts by clicking a name, or rename one with its pencil button.
+
+Returning to a chat tab or refocusing Ravin checks OpenCode’s latest message page in the background. Chats don’t poll while idle. Drafts stay in place, and new replies follow the bottom only when you were already there.
+
 Work across project tabs, read streaming Markdown, inspect tool calls, and open a terminal beside your chat. Extend the interface with Lua plugins or expose tools over MCP. Your agent manages sessions and conversation history.
 
 ## Install

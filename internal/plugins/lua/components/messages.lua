@@ -9,7 +9,7 @@ ravin.component('messageActions',function(ctx)
   local caps=ctx.capabilities
   local actions={ui.native('time'),ui.native('copy')}
   if caps.edit and caps.load then
-    if ctx.role=='Agent' then table.insert(actions,ui.native('regenerate')) end
+    if ctx.role=='Agent' or ctx.retry then table.insert(actions,ui.native('regenerate')) end
     if ctx.mine then table.insert(actions,ui.native('edit')) end
     if caps.fork then table.insert(actions,ui.native('branch')) end
   elseif caps.fork then table.insert(actions,ui.native('fork')) end

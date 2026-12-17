@@ -37,6 +37,7 @@ func (a *app) view(c *ui.Context) {
 	a.initWorkspace()
 	width, height := c.Size()
 	a.windowHeight, a.focused = height, c.WindowActive()
+	defer a.checkLatest(c)
 	a.reducedMotion = c.Preferences().ReduceMotion
 	defer a.pluginTick(c)
 	a.windowWidth = width
@@ -176,12 +177,16 @@ func (a *app) content(c *ui.Context) {
 		} else if len(a.messages) > 0 || p != nil && (p.older != "" || len(p.ahead) > 0) {
 			tab := &a.tabs[a.current]
 			a.transcript(c.Key(fmt.Sprint(a.key, ":", tab.key, ":", a.sid)), tab, a.messages)
+			if !tab.compactUntil.IsZero() && (len(a.messages) == 0 || a.messages[len(a.messages)-1].Compaction != "running") {
+				ui.Text(c, "Waiting for compaction…").FontSize(12).TextColor(muted)
+			}
 		} else if p != nil && !p.loaded {
 			ui.Column(c).Grow(1).Center().Children(func() {
 				if p.fetching {
 					ui.Spinner(c).Size(18, 18).Label("Loading messages")
 				} else if p.failure != "" {
 					ui.Text(c, "Couldn’t load messages").TextColor(muted)
+					ui.Text(c, p.failure).MaxWidth(t.Width).MaxLines(4).Selectable().TextColor(danger)
 					ui.Row(c).Gap(6).Children(func() {
 						if chip(c, "Retry").Disabled(a.busy).Clicked() {
 							a.fetchHistory(p)
@@ -196,12 +201,16 @@ func (a *app) content(c *ui.Context) {
 		ui.Column(c).FillWidth().MaxWidth(t.Width + 26).Gap(6).Children(func() {
 			if len(a.permissions) > 0 {
 				p := a.permissions[0]
+				if p.Form != nil {
+					a.questionPanel(c.Key(fmt.Sprintf("question:%p", p.Form)), p.Form)
+					return
+				}
 				ui.Column(c).Background(glass).Radius(16).Padding(12).Gap(6).Children(func() {
 					ui.Scroll(c).Height(80).Children(func() { ui.Text(c, p.Text).FillWidth().Selectable().TextColor(ink) })
 					ui.Row(c).Wrap().Gap(6).Children(func() {
 						for _, o := range append(p.Options, acp.Option{Name: "Dismiss"}) {
 							if chip(c, o.Name).Clicked() {
-								p.Answer(o.OptionID)
+								go p.Answer(o.OptionID)
 								a.permissions = a.permissions[1:]
 								break
 							}
@@ -209,9 +218,31 @@ func (a *app) content(c *ui.Context) {
 					})
 				})
 			}
-			for _, msg := range []string{a.problem, a.scriptError} {
+			problem := a.problem
+			if problem == "" && p != nil {
+				problem = p.resumeError
+			}
+			if problem == "" && a.disconnected() {
+				problem = "ACP agent disconnected"
+			}
+			for i, msg := range []string{problem, a.scriptError} {
 				if msg != "" {
-					ui.Text(c, msg).FillWidth().Background(glass).Radius(10).Padding(9).TextColor(danger)
+					ui.Row(c.Key(fmt.Sprintf("error:%d", i))).FillWidth().AlignItems(ui.Center).Gap(6).Background(glass).Radius(10).Padding(9).Children(func() {
+						ui.Text(c, msg).Grow(1).MinWidth(0).MaxLines(4).Ellipsis("…").Tooltip(msg).Selectable().TextColor(danger)
+						if i == 0 && (a.h == nil || a.disconnected()) {
+							if chip(c, "Reconnect").Disabled(a.busy || a.resuming != nil || a.loading != nil).Clicked() {
+								a.reconnect()
+							}
+						} else if i == 1 || a.problem != "" {
+							if action(c, "close", "Dismiss error", false) {
+								if i == 0 {
+									a.problem = ""
+								} else {
+									a.scriptError = ""
+								}
+							}
+						}
+					})
 				}
 			}
 			if pending := a.loading; pending != nil {

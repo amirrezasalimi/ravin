@@ -15,6 +15,7 @@ import (
 type props map[string]any
 type parts map[string]func(widget)
 type widget struct {
+	MaxHeight                                                 float32
 	HoverOnly, Single                                         bool
 	Kind, Label, Text, Title, Key, Color, Background, Tooltip string
 	Checked, Disabled, Full, Wrap                             bool
@@ -79,9 +80,15 @@ func (a *app) frame(s *plugins.Runtime, width float32) (presentation, error) {
 
 func (a *app) snapshot(s *plugins.Runtime, width float32) ([]byte, error) {
 	selectors := make([]props, 0, len(a.settings[a.sid]))
-	if a.sid == "" && a.defaults.Model != "" {
-		model := acp.Selector{CurrentValue: a.defaults.Model, Options: a.models[a.cwd]}
-		selectors = append(selectors, props{"role": "model", "label": selectorLabel(model), "value": a.defaults.Model})
+	if a.sid == "" {
+		model := a.newChatModel()
+		if model.Value != "" {
+			label := model.Name
+			if label == "" {
+				label = model.Value
+			}
+			selectors = append(selectors, props{"role": "model", "label": label, "value": model.Value})
+		}
 		if a.defaults.Effort != "" {
 			selectors = append(selectors, props{"role": "effort", "label": a.defaults.Effort, "value": a.defaults.Effort})
 		}
@@ -187,7 +194,7 @@ func (w widget) validate(native parts, seen map[string]bool) error {
 	default:
 		return fmt.Errorf("unknown widget %q", w.Kind)
 	}
-	for _, v := range []float32{w.Width, w.Height, w.Gap, w.Size, w.PadX, w.PadY, w.Radius, w.Grow} {
+	for _, v := range []float32{w.Width, w.Height, w.MaxHeight, w.Gap, w.Size, w.PadX, w.PadY, w.Radius, w.Grow} {
 		if v < 0 || v > 4096 {
 			return fmt.Errorf("invalid widget dimension")
 		}
@@ -209,6 +216,12 @@ func (w widget) validate(native parts, seen map[string]bool) error {
 
 func widgetColor(name string) ui.Color {
 	switch name {
+	case "mint":
+		return ui.RGB(32, 192, 147)
+	case "violet":
+		return ui.RGB(154, 116, 250)
+	case "azure":
+		return ui.RGB(56, 163, 243)
 	case "muted":
 		return muted
 	case "faint":
@@ -238,6 +251,9 @@ func (w widget) style(e ui.Element) ui.Element {
 	}
 	if w.Height > 0 {
 		e.Height(w.Height)
+	}
+	if w.MaxHeight > 0 {
+		e.MaxHeight(w.MaxHeight)
 	}
 	if w.Grow > 0 {
 		e.Grow(w.Grow).MinWidth(0)
@@ -392,6 +408,23 @@ func (a *app) drawWidget(c *ui.Context, w widget, native parts, path string) {
 	case "spacer":
 		ui.Row(c).Grow(1)
 	case "progress":
+		if w.Count > 0 {
+			n := min(w.Count, 128)
+			if w.Height == 0 {
+				w.Height = 9
+			}
+			w.style(ui.Row(c).FillWidth()).Draw(func(p *ui.Painter, r ui.Rect) {
+				step := r.W / float32(n)
+				for i := 0; i < n; i++ {
+					tint := ink.Alpha(.10)
+					if float64(i)+.5 <= w.Value*float64(n) {
+						tint = color.Alpha(.56 + .44*float32(i+1)/float32(n))
+					}
+					p.Fill(ui.Rect{X: r.X + float32(i)*step, Y: r.Y, W: max(0, step-min(2, step*.25)), H: r.H}, tint, 1)
+				}
+			})
+			break
+		}
 		if w.Height == 0 {
 			w.Height = 4
 		}

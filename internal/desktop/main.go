@@ -95,6 +95,8 @@ func Run() {
 	mygo.App.WhenReady(func() {
 		w := mygo.NewWindow(mygo.WindowOptions{Title: "Ravin", Width: 1150, Height: 790, MinWidth: 680, MinHeight: 560, Vibrancy: mygo.VibrancyUnderWindow, TitleBarStyle: mygo.TitleBarHiddenInset, TrafficLightPosition: &mygo.Point{X: 12, Y: 13}, TitleBarHeight: 40, StateKey: "main", Content: ui.View(a.view)})
 		a.update = w.Update
+		w.OnBlur(func() { w.Update(a.cancelLatest) })
+		w.OnFocus(func() { w.Update(a.scheduleLatest) })
 		if runtime.GOOS == "darwin" {
 			// Native Close Window and Reload consume ⌘W and ⌘R before the view.
 			mygo.App.SetMenu(mygo.NewMenu([]*mygo.MenuItem{
@@ -118,8 +120,8 @@ func Run() {
 				a.savePrefs()
 			}
 			a.hook("unload", "")
+			a.cancelLatest()
 			cancel()
-			a.lua.Close()
 		})
 		if !*safe {
 			a.bridge, err = bridge.Start(ctx, a.configDir, a.reviewPlugin, a.controlACP)
@@ -133,4 +135,7 @@ func Run() {
 	if err = mygo.App.Run(); err != nil {
 		log.Fatal(err)
 	}
+	// Shutdown drains queued prompt callbacks after OnClosed. They can still
+	// dispatch Lua hooks when a pending question is interrupted.
+	a.lua.Close()
 }

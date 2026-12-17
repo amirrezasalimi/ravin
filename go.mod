@@ -12,6 +12,7 @@ require (
 	github.com/ebitengine/purego v0.11.3
 	github.com/egoist/mygo v0.11.1
 	github.com/modelcontextprotocol/go-sdk v1.9.1
+	github.com/tailscale/hujson v0.0.0-20261214173757-8cf2fc3ee7af
 	github.com/tidwall/jsonc v0.3.2
 	golang.org/x/text v0.43.0
 )

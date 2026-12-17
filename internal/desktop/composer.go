@@ -136,7 +136,7 @@ func (a *app) composer(c *ui.Context) {
 					if contentFont(a.draft) != "" {
 						input.Font("Ravin Vazir UI, system-ui")
 					}
-					if input.Changed() && commandQuery(a.draft) && a.sid == "" && a.h != nil && !a.busy && !(a.draft == "/reload" && acp.Providers[a.key].Reload != nil) {
+					if input.Changed() && commandQuery(a.draft) && a.sid == "" && a.h != nil && !a.busy && a.harnessCommand(a.draft) == nil {
 						a.startSession(false)
 					}
 				},
@@ -161,7 +161,7 @@ func (a *app) composer(c *ui.Context) {
 					if a.asking && !stop && iconAction(c, "stop", "Stop response", false, 24, 14) {
 						a.stop()
 					}
-					sendable := (!a.busy || editing || queueing) && a.h != nil && strings.TrimSpace(a.draft) != "" && a.turns == nil
+					sendable := (!a.busy || editing || queueing) && a.h != nil && !a.disconnected() && strings.TrimSpace(a.draft) != "" && a.turns == nil
 					send := ui.Row(c.Key("send")).Size(28, 28).Center().Radius(14).Focusable().Label(label).Tooltip(label).Disabled(!sendable && !stop)
 					// MyGo also dims the entire disabled control.
 					bg, fg := ink.Alpha(.70), frost.Alpha(.48)
@@ -258,6 +258,7 @@ func (a *app) composer(c *ui.Context) {
 					})
 				},
 				"usage": func(widget) { a.contextRing(c) },
+				"quota": func(widget) { a.quotaRing(c.Key("quota")) },
 			})
 		})
 	})
@@ -276,6 +277,17 @@ type commandMenu struct {
 	matches            []acp.Command
 	index, pluginCount int
 	dismissed, reveal  bool
+}
+
+func (a *app) harnessCommand(text string) func() {
+	spec := acp.Providers[a.key]
+	switch {
+	case text == "/reload" && spec.Reload != nil:
+		return a.reloadHarness
+	case text == "/compact" && spec.Compact != nil:
+		return a.compactSession
+	}
+	return nil
 }
 
 func commandQuery(text string) bool {
@@ -310,8 +322,8 @@ func (m *commandMenu) handle(a *app, k ui.TextKey) bool {
 			return true
 		}
 		name := "/" + m.matches[m.index].Name
-		if k.Key == ui.KeyEnter && name == "/reload" && acp.Providers[a.key].Reload != nil {
-			a.reloadHarness()
+		if run := a.harnessCommand(name); k.Key == ui.KeyEnter && run != nil {
+			run()
 			k.SetText(a.draft)
 			return true
 		}
@@ -341,12 +353,15 @@ func (a *app) commandList(c *ui.Context, anchor, input ui.Element, m *commandMen
 		}
 	}
 	m.pluginCount = len(m.matches)
-	reload := acp.Providers[a.key].Reload != nil
-	if reload && strings.Contains("reload", query) {
+	spec := acp.Providers[a.key]
+	if spec.Reload != nil && strings.Contains("reload", query) {
 		m.matches = append(m.matches, acp.Command{Name: "reload", Description: "Reload MCP, skills, models, agents, plugins and commands across all projects. Cancels pending permissions and forms."})
 	}
+	if spec.Compact != nil && strings.Contains("compact", query) {
+		m.matches = append(m.matches, acp.Command{Name: "compact", Description: "Summarize this chat to free context"})
+	}
 	for _, cmd := range a.commands[a.sid] {
-		if reload && cmd.Name == "reload" {
+		if a.harnessCommand("/"+cmd.Name) != nil {
 			continue
 		}
 		if strings.Contains(strings.ToLower(cmd.Name), query) {
@@ -385,9 +400,9 @@ func (a *app) commandList(c *ui.Context, anchor, input ui.Element, m *commandMen
 				ui.Text(c, cmd.Description).FontSize(12).TextColor(muted).MaxWidthPercent(50).MaxLines(1).Ellipsis("…")
 			})
 			if row.Clicked() {
-				if reload && cmd.Name == "reload" {
+				if run := a.harnessCommand("/" + cmd.Name); run != nil {
 					n := utf8.RuneCountInString(a.draft)
-					a.reloadHarness()
+					run()
 					if a.draft == "" {
 						input.ReplaceText(0, n, "").Focus()
 					}

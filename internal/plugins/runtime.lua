@@ -150,6 +150,7 @@ function ui.icon(label) return {kind='icon',label=label} end
 function ui.divider() return {kind='divider'} end
 function ui.spacer() return {kind='spacer'} end
 function ui.progress(value) return {kind='progress',value=value} end
+function ui.pixelProgress(value,count) return {kind='progress',value=value,count=count or 32} end
 function ui.native(name) return {kind='native',label=name} end
 function ui.group(children) return {kind='group',children=children} end
 function ui.component(name,props)

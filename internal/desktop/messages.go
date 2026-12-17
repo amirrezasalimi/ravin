@@ -93,7 +93,7 @@ func (a *app) transcript(c *ui.Context, tab *chatTab, events []acp.Event) {
 		if index == 0 && (p == nil || p.older == "" && len(p.ahead) == 0) {
 			top = 32
 		}
-		if r.start <= last && activityEvent(events[r.start]) {
+		if r.start <= last && (activityEvent(events[r.start]) || events[r.start].Compaction != "") {
 			bottom = min(bottom, 12)
 		} else if r.start <= last {
 			if events[r.start].Role == "You" {
@@ -114,6 +114,8 @@ func (a *app) transcript(c *ui.Context, tab *chatTab, events []acp.Event) {
 					})
 				case tab.editing != nil && !tab.editing.chooser && tab.editing.key == base+r.start && events[r.start].Role == "You":
 					a.editMessage(c, tab)
+				case events[r.start].Compaction != "":
+					a.compactionCard(c.Key(events[r.start].MessageID), tab, r.start, events[r.start])
 				case activityEvent(events[r.start]):
 					live := a.asking && r.end == len(events)
 					a.surface(c, "activityGroup", props{"count": r.end - r.start, "live": live}, func() {
@@ -173,6 +175,41 @@ func (a *app) transcript(c *ui.Context, tab *chatTab, events []acp.Event) {
 			list.ScrollToEnd()
 		}
 	}
+}
+
+func (a *app) compactionCard(c *ui.Context, tab *chatTab, index int, e acp.Event) {
+	title, color := "Context compacted", ink
+	switch e.Compaction {
+	case "running":
+		title, color = "Compacting context…", muted
+	case "failed":
+		title, color = "Compaction failed", danger
+	}
+	ui.Column(c).FillWidth().Background(wash).Border(1, edge).Radius(12).Padding(8, 12).Children(func() {
+		if e.Compaction != "completed" || e.Text == "" {
+			ui.Text(c, title).FontSize(13).TextColor(color)
+			if e.Compaction == "failed" && e.Text != "" {
+				contentText(ui.Text(c, e.Text), e.Text).FillWidth().Selectable().FontSize(13).TextColor(ink)
+			}
+			return
+		}
+		if tab.summaries == nil {
+			tab.summaries = make(map[string]*bool)
+		}
+		if tab.summaries[e.MessageID] == nil {
+			tab.summaries[e.MessageID] = new(bool)
+		}
+		group := ui.CollapsibleBase(c.Key("summary"), tab.summaries[e.MessageID])
+		if group.Trigger.Changed() {
+			tab.list.HoldPlace()
+		}
+		group.Trigger.FillWidth().Height(24).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(title).Children(func() {
+			glyph(c, "next").Size(12, 12).TextColor(muted).Rotate(90 * group.Progress())
+			ui.Text(c, title).FontSize(13).TextColor(color)
+			ui.Text(c, "Summary").FontSize(12).TextColor(muted)
+		})
+		group.Panel(func() { a.message(c.Key("body"), index, e, false, false) })
+	})
 }
 
 type inlineEdit struct {

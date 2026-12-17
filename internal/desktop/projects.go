@@ -16,6 +16,31 @@ import (
 	"ravin/internal/acp"
 )
 
+func (a *app) disconnected() bool {
+	h, ok := a.h.(interface{ Disconnected() bool })
+	return ok && h.Disconnected()
+}
+
+func (a *app) reconnect() {
+	if a.busy || a.resuming != nil || a.loading != nil {
+		return
+	}
+	if a.disconnected() {
+		go a.h.Close()
+		for i := range a.tabs {
+			t := &a.tabs[i]
+			if t.kind == "" && t.id != "" {
+				t.cold = true
+				if t.pages != nil {
+					t.pages.ready = false
+					t.pages.queued = ""
+				}
+			}
+		}
+	}
+	a.connect(a.key)
+}
+
 func (a *app) connect(key string) {
 	a.providerOpen = false
 	if a.busy {
@@ -33,12 +58,22 @@ func (a *app) connect(key string) {
 	a.preloadModels(next, next.cwd)
 	if a.bridge != nil {
 		if exe, err := os.Executable(); err == nil {
-			spec.MCPServers = []acp.MCPServer{{Name: "ravin", Command: exe, Args: []string{"-mcp", a.bridge.Socket}, Env: []acp.EnvVar{}}}
+			spec.MCPServers = append(slices.Clone(spec.MCPServers), acp.MCPServer{Name: "ravin", Command: exe, Args: []string{"-mcp", a.bridge.Socket}, Env: []acp.EnvVar{}})
 		}
 	}
+	h, caps := next.h, next.caps
+	if next == a.connection && a.disconnected() {
+		h = nil
+	}
 	a.task(func() error {
-		if next.h == nil {
-			h, err := spec.Connect(a.ctx, next.cwd, func(e acp.Event) {
+		var err error
+		if h == nil {
+			if spec.InstallQuota != nil {
+				if installErr := spec.InstallQuota(); installErr != nil {
+					a.update(func() { a.notice, a.noticeUntil = "Quota plugin: "+installErr.Error(), time.Now().Add(6*time.Second) })
+				}
+			}
+			h, err = spec.Connect(a.ctx, next.cwd, func(e acp.Event) {
 				a.update(func() {
 					if a.connection == next {
 						a.receive(e)
@@ -48,15 +83,18 @@ func (a *app) connect(key string) {
 			if err != nil {
 				return err
 			}
-			next.h, next.caps = h, h.Capabilities()
+			caps = h.Capabilities()
 			go func() { <-a.ctx.Done(); h.Close() }()
 		}
 		var rows []acp.Session
-		var err error
-		if next.caps.List {
-			rows, err = next.h.List(next.scope)
+		if caps.List {
+			rows, err = h.List(next.scope)
 		}
 		a.update(func() {
+			if a.ctx.Err() != nil {
+				return // The window can close while the initial list is in flight.
+			}
+			next.h, next.caps = h, caps
 			a.connections[key] = next
 			if a.connection != next {
 				if a.h == nil {

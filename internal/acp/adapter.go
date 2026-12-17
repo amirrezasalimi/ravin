@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os/exec"
 	"slices"
+	"strings"
 	"time"
 
 	"ravin/internal/plugins"
@@ -20,6 +21,32 @@ type adapter struct {
 func scriptedProvider(key, command string, spec plugins.Adapter) Provider {
 	a := adapter{key, command}
 	p := Provider{Name: spec.Name, command: command, args: spec.Args}
+	if slices.Contains(spec.Operations, "quota") {
+		p.Quota = func(ctx context.Context, dir, model string) (Quota, error) {
+			var q Quota
+			err := a.call(ctx, dir, "quota", object{"model": model}, &q)
+			return q, err
+		}
+	}
+	if slices.Contains(spec.Operations, "activateAccount") {
+		p.ActivateAccount = func(ctx context.Context, dir, id string) error {
+			var ok bool
+			return a.call(ctx, dir, "activateAccount", object{"id": id}, &ok)
+		}
+	}
+	if slices.Contains(spec.Operations, "renameAccount") {
+		p.RenameAccount = func(ctx context.Context, dir, id, label string) error {
+			var ok bool
+			return a.call(ctx, dir, "renameAccount", object{"id": id, "label": label}, &ok)
+		}
+	}
+	if slices.Contains(spec.Operations, "compact") {
+		p.Compact = func(ctx context.Context, dir, id string) (time.Time, error) {
+			var created int64
+			err := a.call(ctx, dir, "compact", object{"id": id}, &created)
+			return time.UnixMilli(created), err
+		}
+	}
 	if slices.Contains(spec.Operations, "reload") {
 		p.Reload = func(ctx context.Context, dir string) error {
 			var ok bool
@@ -74,8 +101,16 @@ func (a adapter) call(ctx context.Context, dir, op string, params object, dst an
 		cmd := exec.CommandContext(call, a.command, args...)
 		cmd.Dir = dir
 		out, err := cmd.Output()
+		if call.Err() == context.DeadlineExceeded {
+			return nil, fmt.Errorf("timed out after %s", timeout)
+		}
 		if call.Err() != nil {
 			return nil, call.Err()
+		}
+		if exit, ok := err.(*exec.ExitError); ok {
+			if detail := strings.TrimSpace(string(exit.Stderr)); detail != "" {
+				return nil, fmt.Errorf("%w: %s", err, detail)
+			}
 		}
 		return out, err
 	}, dst)
@@ -92,13 +127,15 @@ func (a adapter) models(ctx context.Context, dir string) ([]Choice, error) {
 	var rows []struct {
 		Value, Name, Description string
 		ContextWindow            int64
+		Default                  bool
+		Effort                   []Choice
 	}
 	if err := a.call(ctx, dir, "models", nil, &rows); err != nil {
 		return nil, err
 	}
 	models := make([]Choice, 0, len(rows))
 	for _, m := range rows {
-		models = append(models, Choice{Value: m.Value, Name: m.Name, Description: m.Description, ContextWindow: m.ContextWindow})
+		models = append(models, Choice{Value: m.Value, Name: m.Name, Description: m.Description, ContextWindow: m.ContextWindow, Default: m.Default, Effort: m.Effort})
 	}
 	return models, nil
 }
@@ -114,6 +151,8 @@ func (a adapter) history(ctx context.Context, dir, id, cursor string) (Page, err
 		Older  string
 		Usage  Usage
 		Events []struct {
+			FailedPrompt                  bool
+			Compaction                    string
 			Generation                    *Generation
 			Role, Text, MessageID, NextID string
 			Millis                        int64
@@ -128,7 +167,8 @@ func (a adapter) history(ctx context.Context, dir, id, cursor string) (Page, err
 	}
 	page := Page{Older: result.Older, Usage: result.Usage, Events: make([]Event, 0, len(result.Events))}
 	for _, item := range result.Events {
-		e := Event{Role: item.Role, Text: item.Text, MessageID: item.MessageID, NextID: item.NextID, Generation: item.Generation}
+		e := Event{Role: item.Role, Text: item.Text, MessageID: item.MessageID, NextID: item.NextID, Generation: item.Generation, Compaction: item.Compaction}
+		e.FailedPrompt = item.FailedPrompt
 		if item.Millis > 0 {
 			e.At = time.UnixMilli(item.Millis)
 		}

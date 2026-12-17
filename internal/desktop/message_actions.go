@@ -36,9 +36,18 @@ func (a *app) messageActions(c *ui.Context, i int, m acp.Event, show bool) {
 		return
 	}
 	copied := ui.Local(lane, "copied", func() time.Time { return time.Time{} })
+	retry := mine && m.FailedPrompt && !a.busy && i < len(a.messages)
+	if retry {
+		for _, later := range a.messages[i+1:] {
+			if later.Role == "You" || later.Role == "Agent" {
+				retry = false
+				break
+			}
+		}
+	}
 	lane.Children(func() {
 		ui.Row(c.Key("buttons")).AlignItems(ui.Center).Gap(8).Transition(ui.ElementTransition{Duration: 150 * time.Millisecond, Enter: &ui.Motion{Opacity: 0}}).Children(func() {
-			a.component(c, "messageActions", props{"mine": mine, "role": m.Role, "id": m.MessageID, "text": m.Text, "generation": m.Generation}, parts{
+			a.component(c, "messageActions", props{"mine": mine, "retry": retry, "role": m.Role, "id": m.MessageID, "text": m.Text, "generation": m.Generation}, parts{
 				"time": func(widget) {
 					if !m.At.IsZero() {
 						local := m.At.Local()
@@ -58,7 +67,7 @@ func (a *app) messageActions(c *ui.Context, i int, m acp.Event, show bool) {
 					}
 				},
 				"regenerate": func(widget) {
-					if m.Role == "Agent" && a.editor != nil && a.caps.Load && messageButton(c, "regenerate", "Regenerate response", a.busy) {
+					if (m.Role == "Agent" || retry) && a.editor != nil && a.caps.Load && messageButton(c, "regenerate", "Regenerate response", a.busy) {
 						a.regenerate(i)
 					}
 				},

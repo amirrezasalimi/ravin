@@ -154,7 +154,7 @@ func (a *app) regenerate(i int) {
 	if _, ok := a.filterEvent("regenerate", a.messages[i].MessageID); !ok {
 		return
 	}
-	if j := previousPrompt(a.messages[:i]); j >= 0 {
+	if j := previousPrompt(a.messages[:i+1]); j >= 0 {
 		m := a.messages[j]
 		a.fork(&m, a.laterMatches(j), m.Text)
 		return

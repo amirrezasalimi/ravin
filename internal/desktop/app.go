@@ -14,6 +14,8 @@ import (
 )
 
 type app struct {
+	quota                          *quotaState
+	syncLatest                     *latestCheck
 	sessionLink                    string
 	syntax                         syntaxTheme
 	terminals                      map[string]*terminalView
@@ -50,6 +52,7 @@ type app struct {
 
 // Each harness owns its own tabs and live session state.
 type connection struct {
+	compactModel *compactModelState
 	sessionSidebar
 	defaults                          selection
 	resuming                          *historyPages
@@ -172,7 +175,10 @@ func (a *app) receive(e acp.Event) {
 		}
 		return
 	}
-	if e.Answer != nil {
+	if e.Answer != nil || e.Form != nil {
+		if e.Form != nil && e.Form.Source == "" {
+			e.Form.Source = a.name
+		}
 		a.preferences = false
 		a.page = ""
 		a.permissions = append(a.permissions, e)
@@ -249,12 +255,44 @@ func (a *app) list() error {
 	return err
 }
 
-func (a *app) send() {
-	if a.tabs[a.current].kind != "" {
+func (a *app) compactSession() {
+	id, dir, compact := a.sid, a.cwd, acp.Providers[a.key].Compact
+	if time.Now().Before(a.tabs[a.current].compactUntil) {
+		a.notice, a.noticeUntil = "Compaction already in progress", time.Now().Add(4*time.Second)
 		return
 	}
-	if strings.TrimSpace(a.draft) == "/reload" && acp.Providers[a.key].Reload != nil {
-		a.reloadHarness()
+	if a.busy || a.turn != nil || a.resuming != nil || a.loading != nil || len(a.permissions) > 0 || a.presentation.Queue.Editing {
+		a.notice, a.noticeUntil = "Wait for the agent to be idle before compacting", time.Now().Add(4*time.Second)
+		return
+	}
+	if id == "" || a.h == nil || len(a.messages) == 0 {
+		a.notice, a.noticeUntil = "Send a message before compacting", time.Now().Add(4*time.Second)
+		return
+	}
+	a.draft, a.focusPrompt = "", true
+	a.cancelLatest()
+	var created time.Time
+	a.taskThen(func() error {
+		var err error
+		created, err = compact(a.ctx, dir, id)
+		return err
+	}, func() {
+		if a.sid != id || a.cwd != dir {
+			return
+		}
+		t := &a.tabs[a.current]
+		t.compactSince, t.compactUntil = created, time.Now().Add(5*time.Minute)
+		a.follow = true
+		a.scheduleLatest()
+	})
+}
+
+func (a *app) send() {
+	if a.tabs[a.current].kind != "" || a.disconnected() {
+		return
+	}
+	if run := a.harnessCommand(strings.TrimSpace(a.draft)); run != nil {
+		run()
 		return
 	}
 	if !a.busy && !a.presentation.Queue.Editing && strings.HasPrefix(a.draft, "/:") {
@@ -308,6 +346,7 @@ func (a *app) submit(prompt string, clearDraft bool) {
 }
 
 func (a *app) sendPrompt(text string) {
+	a.cancelLatest()
 	id := a.sid
 	usageRevision := a.tabs[a.current].usageRevision
 	a.history = false

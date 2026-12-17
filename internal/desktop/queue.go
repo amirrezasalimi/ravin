@@ -27,10 +27,20 @@ func (a *app) finishTurn() {
 	a.turn = nil
 	a.busy = false
 	a.permissions = nil
+	// ACP text streams can omit automatic compaction records.
+	if acp.Providers[a.key].Compact != nil && a.syncLatest == nil {
+		a.scheduleLatest()
+		if q := a.syncLatest; q != nil {
+			q.compactionOnly = a.tabs[a.current].compactUntil.IsZero()
+		}
+	}
 	switch {
-	case t.stopped || t.err == context.Canceled:
+	case t.stopped && !a.disconnected() || t.err == context.Canceled:
 		a.queueDo("stopped")
 	case t.err != nil:
+		if i := previousPrompt(a.messages); i >= 0 {
+			a.messages[i].FailedPrompt = true
+		}
 		a.problem = t.err.Error()
 		a.queueDo("failed")
 	default:

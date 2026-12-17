@@ -1,6 +1,8 @@
 package desktop
 
 import (
+	"time"
+
 	material "github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 
@@ -14,6 +16,15 @@ func selectorLabel(s acp.Selector) string {
 		}
 	}
 	return s.CurrentValue
+}
+
+func (a *app) newChatModel() acp.Choice {
+	for _, m := range a.models[a.cwd] {
+		if m.Value == a.defaults.Model || a.defaults.Model == "" && m.Default {
+			return m
+		}
+	}
+	return acp.Choice{Value: a.defaults.Model}
 }
 
 func (a *app) selectors(c *ui.Context) {
@@ -35,7 +46,15 @@ func (a *app) selectors(c *ui.Context) {
 	opts := a.settings[a.sid]
 	if a.sid == "" {
 		if models := a.models[a.cwd]; len(models) > 0 {
-			opts = []acp.Selector{{ID: "preloaded", Name: "Model", Category: "model", Options: models, CurrentValue: a.defaults.Model}}
+			m := a.newChatModel()
+			opts = []acp.Selector{{ID: "preloaded", Name: "Model", Category: "model", Options: models, CurrentValue: m.Value}}
+			if len(m.Effort) > 0 {
+				level := a.defaults.Effort
+				if level == "" {
+					level = m.Effort[len(m.Effort)-1].Value
+				}
+				opts = append(opts, acp.Selector{ID: "effort", Name: "Reasoning", Category: "thought_level", CurrentValue: level, Options: m.Effort})
+			}
 		}
 	}
 	label := a.presentation.Model
@@ -69,13 +88,22 @@ func (a *app) selectors(c *ui.Context) {
 	}
 	open := a.picker != ""
 	if !open {
+		a.compactModel = nil
 		return
+	}
+	if config := acp.Providers[a.key].CompactModel; config != nil && a.compactModel == nil {
+		state := &compactModelState{loading: true}
+		a.compactModel = state
+		go func() {
+			model, err := config(nil)
+			a.update(func() { state.model, state.err, state.loading = model, err, false })
+		}()
 	}
 	ui.PopoverBase(c.Key("selector-panel"), anchor, &open, func(panel ui.Element) {
 		a.pickerSurface(panel.AttachTo(anchor, ui.AnchorTopRight, ui.AnchorBottomRight).MarginBottom(6), 300)
 		panel.Children(func() {
-			if a.selectorMenu == "" && a.picker != "summary" && a.sid != "" && panel.OverlayShortcut(0, ui.KeyEscape) {
-				a.picker, a.query = "summary", ""
+			if a.selectorMenu == "" && a.picker != "summary" && (a.sid != "" || a.picker == compactPicker) && panel.OverlayShortcut(0, ui.KeyEscape) {
+				a.backToModels()
 			}
 			if len(opts) == 0 {
 				ui.Text(c, "No session options advertised").Padding(12).TextColor(muted)
@@ -89,11 +117,33 @@ func (a *app) selectors(c *ui.Context) {
 					continue
 				}
 				hasModel = true
+				if a.picker == compactPicker && a.compactModel != nil {
+					a.compactModelList(c, s)
+					return
+				}
 				if s.ID == a.picker {
 					a.modelList(c, s)
-					continue
+				} else {
+					ui.Column(c.Key("current:" + s.ID)).FillWidth().Padding(4).Children(func() { a.selectorControl(c, s) })
 				}
-				ui.Column(c.Key("current:" + s.ID)).FillWidth().Padding(4).Children(func() { a.selectorControl(c, s) })
+				if state := a.compactModel; state != nil {
+					s.CurrentValue = state.model
+					value, tip := selectorLabel(s), "Global summary model for all OpenCode projects"
+					if state.model == "" {
+						value = "Chat model"
+					}
+					if state.loading {
+						value = "Loading…"
+					}
+					if state.err != nil {
+						value, tip = "Unavailable", state.err.Error()
+					}
+					ui.Column(c.Key("compact-model")).FillWidth().PaddingX(4).Children(func() {
+						if pickerRow(c, "Compact model", value, tip, a.busy || state.loading || state.err != nil) {
+							a.picker, a.query, a.starredOnly = compactPicker, "", false
+						}
+					})
+				}
 			}
 			if len(controls) == 0 {
 				return
@@ -118,6 +168,49 @@ func (a *app) selectors(c *ui.Context) {
 		a.picker, a.selectorMenu = "", ""
 		a.dragEffort = false
 	}
+}
+
+const compactPicker = "ravin:compact-model"
+
+type compactModelState struct {
+	model   string
+	loading bool
+	err     error
+}
+
+func (a *app) backToModels() {
+	a.picker, a.query, a.starredOnly = "summary", "", false
+	if a.sid == "" {
+		a.picker = "preloaded"
+	}
+}
+
+func (a *app) compactModelList(c *ui.Context, s acp.Selector) {
+	s.ID, s.CurrentValue = compactPicker, a.compactModel.model
+	ui.Column(c.Key("compact-header")).FillWidth().Padding(4).Children(func() {
+		if pickerRow(c, "‹ Compact model", "Global", "Back to chat models", a.busy) {
+			a.backToModels()
+		}
+		if pickerRow(c, "Use chat model", "", "Remove the global summary model override", a.busy || s.CurrentValue == "") {
+			a.setCompactModel("")
+		}
+	})
+	a.modelList(c.Key(compactPicker), s)
+}
+
+func (a *app) setCompactModel(value string) {
+	state, config := a.compactModel, acp.Providers[a.key].CompactModel
+	a.backToModels()
+	if state == nil || config == nil || value == state.model {
+		return
+	}
+	a.taskThen(func() error {
+		_, err := config(&value)
+		return err
+	}, func() {
+		state.model = value
+		a.notice, a.noticeUntil = "Global compact model updated", time.Now().Add(3*time.Second)
+	})
 }
 
 func (a *app) pickerSurface(panel ui.Element, width float32) {
@@ -226,8 +319,18 @@ func pickerRow(c *ui.Context, label, value, tip string, disabled bool) bool {
 }
 
 func (a *app) configure(s acp.Selector, v acp.Choice) {
+	if s.ID == compactPicker {
+		a.setCompactModel(v.Value)
+		return
+	}
 	id := a.sid
 	if id == "" {
+		if a.role(s) == "effort" {
+			a.defaults.Model = a.newChatModel().Value
+			a.defaults.Effort = v.Value
+			a.workspaceDirty = true
+			return
+		}
 		a.picker = ""
 		want := selection{Mode: a.defaults.Mode, Model: v.Value}
 		if want.Model == a.defaults.Model {

@@ -62,7 +62,7 @@ end)
 local ui = ravin.ui
 ravin.override('status', function(ctx, original)
   if ctx.wide then return original() end
-  return ui.group({ui.native('project'), ui.spacer(), ui.native('picker'), ui.native('usage')})
+  return ui.group({ui.native('project'), ui.spacer(), ui.native('picker'), ui.native('usage'), ui.native('quota')})
 end)
 ```
 
@@ -74,7 +74,9 @@ See [the bundled layouts](../internal/plugins/lua/components) for exact parts an
 | `sidebar` | settings, new, search, pullRequests, pages, extensions, sessions, source, account |
 | `files` / `workspacePage` | extensions, header, folder, entries / header, pullRequests, page |
 | `dock` / `composer` | above, composer, below / add, prompt, voice, send |
-| `status` / `contextUsage` | permissions, project, picker, usage / ordinary widgets |
+| `status` / `contextUsage` | permissions, project, picker, usage, quota / ordinary widgets |
+| `providerQuota` | refresh, accounts |
+| `questionPanel` / `questionOption` | close, choices, answer, back, next, skip / ordinary widgets |
 | `modelPicker` / `modelRow` / `selector` | tabs, search, models / mark, name, provider / models, select, slider |
 | `message` / `messageActions` | bubble, markdown, actions / time, copy, regenerate, edit, branch, fork |
 | `messageActions.time` | Hover footer. Optional `ctx.generation` provides `outputTokens` (0 if unknown), `elapsedMs` and `turn` (true for whole-turn timing). See [token speed](../internal/plugins/lua/plugins/token_speed.lua). |
@@ -82,6 +84,20 @@ See [the bundled layouts](../internal/plugins/lua/components) for exact parts an
 | `settings` / `settingsControls` | extensions, themeSearch, controls / section |
 
 Frame context also includes `agent`, `connected`, `asking`, `width`, `page`, `preferences`, `files`, `model`, `theme`, `light`, `options`, `capabilities`, `selectors` and `usage` (`reported`, `used`, `size`). Each selector has `id`, `category`, `role`, `name`, `label`, `value`, `count`. Message overrides receive visible row `id`, `role`, `text`, `streaming` and `hovered`. Keep the prompt and send/stop controls accessible when customizing the composer.
+
+The [question layouts](../internal/plugins/lua/components/questions.lua) receive `source` from the requesting adapter. `questionPanel` receives `message`, `toolCallId`, `title`, `description`, `step` (1-based), `total`, `multiple`, `required`, `custom`, `count`, `valid`, optional `issue` and `pending` (including permissions). `questionOption` receives `index`, `label`, `description`, `selected` and `multiple`. Use `maxHeight` to bound a scroll area. Keep native submission and dismissal controls accessible. Typed answers and reply callbacks stay in the host.
+
+```lua
+ravin.override('questionOption', function(ctx, original)
+  if not ctx.selected then return original() end
+  local ui = ravin.ui
+  return ui.group({ui.icon('check'), ui.style(ui.text(ctx.label), {color='mint',grow=1})})
+end)
+```
+
+The `quotaCard` surface wraps `providerQuota`. The component receives `provider`, `model`, `loading`, `note` and `meters` with `label`, `remaining` and local `reset` text. Use `ui.style(ui.pixelProgress(fraction, 34), {height=9,color='mint'})` for segmented meters. `azure` and `violet` are also available. Keep `ui.native('refresh')` and `ui.native('accounts')` in custom layouts. Account names, identifiers and mutation handlers stay in native controls.
+
+The optional `quota` adapter operation receives `{model}` and returns `{provider,note,meters,accounts}`. Each meter has `label`, `remaining` (0–100) and optional `resetsAt` (Unix milliseconds). Accounts have `id`, `label`, `active`, `readOnly`. Implement `activateAccount({id})` and `renameAccount({id,label})` independently; return `true` on success or raise an error. The host refreshes the data after each change.
 
 Additional widgets: `ui.group(children)` (no container), `scroll(children)`, `spacer()`, `icon(name)`, `progress(fraction)`, `input(label,text,change)`, `slider(label,value,min,max,change)` and `setting(title,description,children)`. Input and slider handlers receive `(value,draft)`. Store changed values in Lua locals for the next render. `ui.style(node,{...})` accepts `key`, `width`, `height`, `full`, `grow`, `gap`, `wrap`, `padX`, `padY`, `radius`, `size`, `tooltip`, `disabled`, `color` and `background`. Colors: `ink`, `muted`, `faint`, `danger`, `warning`, `glass`, `wash`, `card`, `canvas`.
 

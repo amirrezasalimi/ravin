@@ -9,15 +9,41 @@ import (
 )
 
 type Provider struct {
-	Reload        func(context.Context, string) error
-	Manage        func(context.Context, string, string, string, string) ([]Session, error)
-	MCPServers    []MCPServer
-	Name, command string
-	args          []string
-	Edit          func(context.Context, string) Editor
-	Models        func(context.Context, string) ([]Choice, error)
-	History       func(context.Context, string, string, string) (Page, error)
-	Usage         func(context.Context, string, string) (Usage, error)
+	InstallQuota    func() error
+	Quota           func(context.Context, string, string) (Quota, error)
+	ActivateAccount func(context.Context, string, string) error
+	RenameAccount   func(context.Context, string, string, string) error
+	CompactModel    func(*string) (string, error)
+	Compact         func(context.Context, string, string) (time.Time, error)
+	Reload          func(context.Context, string) error
+	Manage          func(context.Context, string, string, string, string) ([]Session, error)
+	MCPServers      []MCPServer
+	Name, command   string
+	args            []string
+	Edit            func(context.Context, string) Editor
+	Models          func(context.Context, string) ([]Choice, error)
+	History         func(context.Context, string, string, string) (Page, error)
+	Usage           func(context.Context, string, string) (Usage, error)
+}
+
+type Quota struct {
+	UsageURL       string
+	Provider, Note string
+	Accounts       []Account
+	Meters         []Meter
+}
+
+type Account struct {
+	Note             string
+	Meters           []Meter
+	ID, Label        string
+	Active, ReadOnly bool
+}
+
+type Meter struct {
+	Label     string  `json:"label"`
+	Remaining float64 `json:"remaining"`
+	ResetsAt  int64   `json:"resetsAt"`
 }
 
 const Default = "opencode"
@@ -32,7 +58,12 @@ func Register(runtime *plugins.Runtime) error {
 		if !ok || spec.Name == "" {
 			return fmt.Errorf("missing bundled adapter %q", key)
 		}
-		Providers[key] = scriptedProvider(key, command, spec)
+		p := scriptedProvider(key, command, spec)
+		if key == Default && p.Compact != nil {
+			p.CompactModel = openCodeCompactModel
+			p.InstallQuota = InstallQuotaPlugin
+		}
+		Providers[key] = p
 	}
 	return nil
 }
@@ -67,18 +98,21 @@ type Command struct {
 	Input             *struct{ Hint string }
 }
 type Event struct {
-	Generation *Generation
-	Usage      *Usage
-	At         time.Time
-	MessageID  string
-	NextID     string
-	Tool       *Tool
-	Commands   []Command
-	Settings   []Selector
-	SessionID  string
-	Role, Text string
-	Options    []Option
-	Answer     func(string)
+	Form         *Form
+	FailedPrompt bool
+	Compaction   string
+	Generation   *Generation
+	Usage        *Usage
+	At           time.Time
+	MessageID    string
+	NextID       string
+	Tool         *Tool
+	Commands     []Command
+	Settings     []Selector
+	SessionID    string
+	Role, Text   string
+	Options      []Option
+	Answer       func(string)
 }
 
 // Optional: only adapters that support injecting a message into a running turn.

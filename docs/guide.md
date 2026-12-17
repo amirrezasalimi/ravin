@@ -63,13 +63,33 @@ Type `/` to browse the agent's advertised commands and skills. In a blank tab th
 
 During a reply, submit another message to queue it. Expand **Queued** above the composer and hover a row to reorder, edit, remove, steer or interrupt. **⌘Enter** steers the newest item (with ⌘Enter-to-send enabled, clear the draft first). OpenCode runs one prompt at a time, so Steer sends next; Interrupt stops the reply first. Stop pauses pending messages. Change the default under **General → During a response**. The [Lua queue](plugins.md#message-queue) is per chat, survives plugin reloads and clears on tab close or quit.
 
+- **`/compact`** asks OpenCode to summarize the active chat while idle. Expand **Context compacted** in the transcript to read the summary when available. Running and failed compactions also appear in the chat, including those started by OpenCode.
+- **Model picker → Compact model** sets `agents.compaction.model` in your global OpenCode configuration for manual and automatic summaries. **Use chat model** removes that override. Project settings can take precedence. Provider-native compaction uses the provider’s own mechanism.
+- ACP errors appear above the composer. If the connection drops, choose **Reconnect** to reopen the agent. Ravin does not resend the failed prompt. Prompts time out after five minutes of inactivity, other ACP requests after two minutes. Waiting for your permission pauses the timer. Stop allows 15 seconds for the agent to respond.
 - **`/reload`** uses OpenCode’s `location.reload` to refresh MCP servers, skills, models, agents, plugins and commands across all loaded projects. Pending permission requests and forms are cancelled. Use it while idle. Ravin refreshes the active chat’s options immediately and other tabs when selected, without sending a chat message.
 - **Refresh** reloads the active conversation and recent sessions, or just recent sessions while browsing history.
 - **Fork** continues the whole conversation in a new session. **Parent** returns to its source during this app run.
 - **Edit message** opens the prompt in place. **Send** (⌘Enter) continues in the same tab from just before that prompt. **Cancel** (Escape) leaves the original untouched. The composer draft stays separate. **Edit prompt…** in the toolbar also lists older prompts. Editing sends text only.
 - Hover over a reply and click **Regenerate response** beside Copy to resend the preceding text prompt in the same tab. The original conversation remains available from **Parent session**.
+- If a turn fails before a reply appears, hover over your latest message to use the same **Regenerate response** button.
 - **Fork through this message** keeps the selected message and everything before it in the same tab. Return to the original with **… → Parent session**. Both actions are available on hover or right-click and require the OpenCode V2 API. Branches share the checkout; files are not rolled back.
 - Lua hooks `config` (`id=value`), `fork` (child ID) and `refresh` (current ID) report successful operations.
+
+## Agent questions
+
+When OpenCode sends an ACP form, it temporarily replaces the composer. Click a choice or press **1–9** outside the text field. Select multiple choices when offered. A typed answer replaces a single choice or adds to a multiple selection.
+
+Use **Next** and **Back** to review your picks. **Skip** leaves an optional step unanswered. **Submit** sends the answers together. **Esc** or **×** dismisses the entire form without sending answers. The composer draft stays in place. Pending requests are shown one at a time.
+
+## Provider quota and accounts
+
+Click the ring beside context usage. It shows the lowest remaining percentage across applicable limits. The popover shows each limit and its local reset time. A dot means no percentage is available. Use the refresh icon to check again.
+
+The active account is highlighted. Click another saved account to make it active across OpenCode for that integration. Click the pencil to edit a label and press Enter or click the checkmark. Environment connections are read-only.
+
+OpenCode Go and workspace budgets use OpenCode’s usage API. Ravin installs the bundled [ChatGPT quota plugin](../internal/acp/ravin-quota) in OpenCode’s global configuration directory on first connection. It checks each Codex account independently without switching accounts. Credentials stay in OpenCode. Remove its `plugins` entry and leave the directory in place to keep it disabled.
+
+OpenAI’s **Sign in with ChatGPT** sharing method doesn’t expose remaining percentages or reset times. **View usage** opens the dashboard for the account signed in to your browser. For live meters in Ravin, use `/connect` in OpenCode, select OpenAI and choose a legacy Codex sign-in. Switching and renaming work independently of quota support.
 
 ## Live scripting
 

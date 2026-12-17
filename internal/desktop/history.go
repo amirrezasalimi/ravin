@@ -93,6 +93,9 @@ func (a *app) fetchHistory(p *historyPages) {
 					conn.messages = tab.messages
 				}
 				p.older, p.loaded = page.Older, true
+				if current && conn == a.connection {
+					a.trackCompaction(page.Events)
+				}
 				return
 			}
 		})
@@ -169,7 +172,7 @@ func (a *app) prepareHistory(p *historyPages) {
 		}
 		return
 	}
-	if a.resuming != nil || p.resumeError != "" {
+	if a.h == nil || a.disconnected() || a.resuming != nil || p.resumeError != "" {
 		return
 	}
 	conn, id, dir := a.connection, a.sid, a.cwd
