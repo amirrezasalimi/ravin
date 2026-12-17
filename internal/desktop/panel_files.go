@@ -36,6 +36,10 @@ type panelDocument struct {
 	entries                           []os.DirEntry
 	original, problem, filter         string
 	preview, loading, saving, confirm bool
+	info                              os.FileInfo
+	nextCheck                         time.Time
+	checking, conflict                bool
+	diskError                         string
 }
 
 func (t *panelTab) dirty() bool {
@@ -121,7 +125,7 @@ func (a *app) loadDocument(t *panelTab) {
 		d := &panelDocument{}
 		var err error
 		if kind == "files" {
-			err = d.read(dir, key)
+			err = d.read(dir, key, nil)
 		} else {
 			err = d.git(a.ctx, dir, kind, key)
 		}
@@ -148,7 +152,67 @@ func (a *app) loadDocument(t *panelTab) {
 	}()
 }
 
-func (d *panelDocument) read(dir, path string) error {
+// Only visible tabs schedule checks. A hidden tab catches up on its next
+// frame. Stat the path, not a retained handle: agents often rename over it.
+func (a *app) watchDocument(c *ui.Context, t *panelTab) {
+	d := t.view
+	if d.checking || d.saving {
+		return
+	}
+	now := c.Now()
+	if now.Before(d.nextCheck) {
+		c.After(d.nextCheck.Sub(now))
+		return
+	}
+	d.checking = true
+	d.nextCheck = now.Add(750 * time.Millisecond)
+	dir, path, previous, original := a.cwd, t.Key, d.info, d.original
+	if d.conflict && !t.dirty() {
+		previous = nil
+	}
+	go func() {
+		fresh := &panelDocument{}
+		err := fresh.read(dir, path, previous)
+		a.update(func() {
+			d.checking = false
+			if t.view != d || d.saving || d.original != original {
+				return
+			}
+			if err != nil {
+				d.diskError = err.Error()
+				return
+			}
+			d.diskError = ""
+			if fresh.info == nil {
+				return // unchanged
+			}
+			d.info = fresh.info
+			if (fresh.code != nil || fresh.prose != nil) && (d.code != nil || d.prose != nil) && fresh.original == d.original {
+				d.conflict = false
+				return
+			}
+			// The user may have started typing while the read was in flight.
+			if t.dirty() {
+				d.conflict = true
+				return
+			}
+			fresh.nextCheck = d.nextCheck
+			fresh.zoom, fresh.filter = d.zoom, d.filter
+			if fresh.prose != nil && d.prose != nil {
+				fresh.preview, fresh.find, fresh.query = d.preview, d.find, d.query
+				fresh.wrap = d.wrap
+			}
+			if fresh.code != nil && d.code != nil {
+				fresh.wrap, fresh.code.SoftWrap = d.wrap, d.wrap
+				fresh.code.SetSelections(d.code.Selections()...)
+				fresh.code.SetScrollY(d.code.ScrollY())
+			}
+			t.view = fresh
+		})
+	}()
+}
+
+func (d *panelDocument) read(dir, path string, previous os.FileInfo) error {
 	rel, err := filepath.Rel(dir, path)
 	if err != nil {
 		return err
@@ -165,11 +229,18 @@ func (d *panelDocument) read(dir, path string) error {
 	if !info.IsDir() && !info.Mode().IsRegular() {
 		return fmt.Errorf("Not a regular file")
 	}
+	if previous != nil && os.SameFile(previous, info) && previous.Size() == info.Size() && previous.ModTime().Equal(info.ModTime()) {
+		return nil
+	}
 	f, err := root.Open(rel)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
+	d.info, err = f.Stat()
+	if err != nil {
+		return err
+	}
 	if info.IsDir() {
 		d.entries, err = f.ReadDir(-1)
 		slices.SortFunc(d.entries, func(x, y os.DirEntry) int {
@@ -279,6 +350,9 @@ func (a *app) documentPanel(c *ui.Context, side string, t *panelTab) {
 	if d.loading {
 		ui.Spinner(c).Size(16, 16).Label("Loading")
 		return
+	}
+	if t.Kind == "files" && a.update != nil {
+		a.watchDocument(c, t)
 	}
 	if t.line > 0 {
 		d.preview = false
@@ -418,7 +492,11 @@ func (a *app) documentPanel(c *ui.Context, side string, t *panelTab) {
 			}
 		})
 	}
-	if d.problem != "" {
+	if d.diskError != "" {
+		ui.Text(c, d.diskError).FillWidth().FontSize(12).TextColor(muted).Selectable()
+	} else if d.conflict {
+		ui.Text(c, "File changed on disk. Your edits are preserved. Reload to discard them.").FillWidth().FontSize(12).TextColor(warning)
+	} else if d.problem != "" {
 		ui.Text(c, d.problem).FillWidth().FontSize(12).TextColor(muted).Selectable()
 	}
 	a.surface(c, "fileViewer", data, func() {
@@ -676,6 +754,7 @@ func (a *app) saveDocument(t *panelTab) {
 				d.code.Buffer.MarkSaved()
 			}
 			d.original, d.problem, d.confirm, d.changed = text, "", false, false
+			d.info, d.conflict, d.diskError = nil, false, ""
 			a.notify("file.saved", props{"path": path, "cwd": dir})
 		})
 	}()

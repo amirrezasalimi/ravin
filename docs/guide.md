@@ -49,7 +49,9 @@ Drag a sidebar chat onto a conversation edge to split left, right, above or belo
 
 Drag a panel tab onto another to reorder, or onto either half of the conversation to move it there. Hover to reveal close and move controls. Middle-click closes a tab. Panels belong to each chat and stay in memory while it is open.
 
-File viewer opens project folders, images, Markdown and source files. Type directly in source and press **⌘S** or click **Save**. Use **⌘F** to find text, **⌥Z** to wrap lines, and **… → Add to chat** to attach the file or selected lines. Switch Markdown views with the eye or **Preview / Source**. Text and Markdown paragraphs automatically follow their own writing direction. Reload checks before discarding changes. Text files are limited to 4 MiB.
+File viewer opens project folders, images, Markdown and source files. Type directly in source and press **⌘S** or click **Save**. Use **⌘F** to find text, **⌥Z** to wrap lines, and **… → Add to chat** to attach the file or selected lines. Switch Markdown views with the eye or **Preview / Source**. Text and Markdown paragraphs automatically follow their own writing direction. Text files are limited to 4 MiB.
+
+When an agent or another editor changes a file, the viewer refreshes automatically. If you have unsaved edits, Ravin keeps them and shows a warning. Use **… → Reload** to review the version on disk after confirming that you want to discard your edits.
 
 Hover a reply to see `tok/s` beside the timestamp. The bundled token-speed plugin prefers generation stats, then whole-turn usage. `~` marks an estimate from reply size (four bytes per token) when counts are unavailable. Reopened replies need provider timing data.
 
