@@ -171,19 +171,31 @@ func (a *app) composer(c *ui.Context) {
 						a.stop()
 					}
 					sendable := (!a.busy || editing || queueing) && a.h != nil && !a.disconnected() && a.hasPrompt() && a.turns == nil
-					send := ui.Row(c.Key("send")).Size(28, 28).Center().Radius(14).Focusable().Label(label).Tooltip(label).Disabled(!sendable && !stop)
-					// MyGo also dims the entire disabled control.
-					bg, fg := ink.Alpha(.70), frost.Alpha(.48)
-					if sendable || stop {
+					disabled := !sendable && !stop
+					send := ui.Row(c.Key("send")).Size(28, 28).Center().Radius(14).Focusable().Label(label).Tooltip(label).Disabled(disabled).DimDisabled(false)
+					bg, fg, hover, pressed := ink, frost.Alpha(1), ink.Alpha(.88), ink.Alpha(.78)
+					if a.activeTheme() == "Zeron" {
+						bg, fg = ui.Hex("#ececee"), ui.Hex("#0b0b0c")
+						hover, pressed = ui.Hex("#ffffff"), ui.Hex("#d2d2d7")
+						if a.opts.Light {
+							bg, fg = ui.Hex("#1b1b1d"), ui.Hex("#ffffff")
+							hover, pressed = ui.Hex("#2d2d31"), ui.Hex("#000000")
+						}
+					}
+					if disabled {
+						// Fade the disc once, keeping the arrow legible over it.
+						bg = bg.Alpha(.4)
+					} else {
 						send.Cursor(ui.CursorPointer)
-						bg, fg = ink, frost
-						if send.Hovered() {
-							bg = ink.Alpha(.88)
+						if send.Pressed() {
+							bg = pressed
+						} else if send.Hovered() {
+							bg = hover
 						}
 					}
 					send.Background(bg).Children(func() {
 						if stop {
-							ui.Row(c).Size(10, 10).Background(fg).Radius(2)
+							ui.Row(c).Size(10, 10).Background(fg).Radius(3)
 							return
 						}
 						glyph(c, "arrow-up").Size(14, 14).TextColor(fg)
