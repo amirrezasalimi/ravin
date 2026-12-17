@@ -260,10 +260,8 @@ func (a *app) updateDialog(c *ui.Context) {
 		switch {
 		case u.ready:
 			title, button, hint = "Update installed", "Restart", "Ravin will restart to finish updating."
-			for _, conn := range a.connections {
-				if conn.busy || conn.turn != nil {
-					disabled, hint = true, "Wait for the agent to finish."
-				}
+			if a.busy || a.turn != nil {
+				disabled, hint = true, "Wait for the agent to finish."
 			}
 		case u.installing:
 			title, button, hint = "Updating Ravin", "Cancel", fmt.Sprintf("Downloading · %d%%", u.progress)
