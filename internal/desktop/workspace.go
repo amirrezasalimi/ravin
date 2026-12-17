@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,6 +15,8 @@ import (
 )
 
 type chatTab struct {
+	group                        *chatGroup
+	panels                       *panelSet
 	compactSince, compactUntil   time.Time
 	summaries                    map[string]*bool
 	selectionStart, selectionEnd int
@@ -35,6 +38,9 @@ type chatTab struct {
 	key                          int
 	id, draft                    string
 	messages                     []acp.Event
+	permissions                  []acp.Event
+	asking                       bool
+	problem                      string
 }
 type workspace struct {
 	grantDrafts                                map[string][]string
@@ -120,13 +126,25 @@ func (a *app) visit(id string) {
 	if r := a.index[id]; r.Cwd != "" {
 		dir = r.Cwd
 	}
-	a.tabs = append(a.tabs, chatTab{key: a.serial, id: id, dir: dir})
+	tab := chatTab{key: a.serial, id: id, dir: dir}
+	a.takeDraft(&tab)
+	a.tabs = append(a.tabs, tab)
 	a.hook("tab.open", fmt.Sprint(a.serial))
 	a.activate(len(a.tabs) - 1)
 }
 
+// Other ACP tasks still commit their results to the selected tab. Prompts
+// have a stable owner, so they need not lock workspace navigation.
+func (a *app) tabsLocked() bool {
+	return a.busy && a.turn == nil
+}
+
+func (a *app) running(i int) bool {
+	return a.turn != nil && a.tabs[i].key == a.turn.key
+}
+
 func (a *app) newTab() {
-	if !a.busy {
+	if !a.tabsLocked() {
 		a.page = ""
 		a.preferences = false
 		a.visit("")
@@ -134,9 +152,6 @@ func (a *app) newTab() {
 }
 
 func (a *app) activate(i int) {
-	if a.turn != nil {
-		return
-	}
 	if i == a.current {
 		return
 	}
@@ -145,27 +160,37 @@ func (a *app) activate(i int) {
 	a.restore(i)
 }
 
-func (a *app) restore(i int) {
+func (a *app) switchState(i int) {
 	old := &a.tabs[a.current]
-	if old.pages != nil {
-		old.pages.queued = ""
-	}
 	old.draft = a.draft
 	old.messages = a.messages
-	t := a.tabs[i]
+	old.permissions, old.asking, old.problem = a.permissions, a.asking, a.problem
+	t := &a.tabs[i]
 	a.current = i
+	a.sid, a.draft, a.messages = t.id, t.draft, t.messages
+	a.permissions, a.asking, a.problem = t.permissions, t.asking, t.problem
+}
+
+func (a *app) restore(i int) {
+	if q := a.quota; q != nil {
+		q.open, q.focus, q.edit, q.label = false, false, "", ""
+	}
+	if p := a.tabs[a.current].pages; p != nil {
+		p.queued = ""
+	}
+	a.switchState(i)
+	t := a.tabs[i]
+	if t.group != nil {
+		t.group.focus = t.key
+	}
 	a.workspaceDirty = true
-	a.sid = t.id
 	if t.dir != "" && t.dir != a.cwd {
 		a.changeDirectory(t.dir)
 	}
-	a.draft = t.draft
-	a.messages = t.messages
 	a.history = false
 	a.turns = nil
 	a.picker = ""
 	a.dragEffort = false
-	a.problem = ""
 	a.reveal = true
 	a.follow = t.list == nil
 	a.scheduleLatest()
@@ -175,7 +200,7 @@ func (a *app) restore(i int) {
 }
 
 func (a *app) navigate(step int) {
-	if a.busy {
+	if a.tabsLocked() {
 		return
 	}
 	n := a.cursor + step
@@ -192,7 +217,11 @@ func (a *app) navigate(step int) {
 }
 
 func (a *app) closeTab(i int) {
-	if a.busy || a.turn != nil {
+	if a.tabs[i].panels.dirty() {
+		a.notice, a.noticeUntil = "Save or discard file edits before closing this chat", time.Now().Add(4*time.Second)
+		return
+	}
+	if a.tabsLocked() || a.running(i) {
 		return
 	}
 	if i == a.current {
@@ -209,21 +238,40 @@ func (a *app) closeTab(i int) {
 
 // Close a range around keep without activating intermediate sessions.
 func (a *app) closeAround(keep int, left, right bool) {
-	if a.busy || a.turn != nil {
+	if a.tabsLocked() {
 		return
 	}
-	if (left && a.current < keep) || (right && a.current > keep) {
+	visible := a.visibleChats()
+	pos := slices.Index(visible, keep)
+	if pos < 0 {
+		return
+	}
+	var keys []int
+	for j, i := range visible {
+		if left && j < pos || right && j > pos {
+			keys = append(keys, a.tabs[i].key)
+		}
+	}
+	if slices.Contains(keys, a.tabs[a.current].key) && !a.running(a.current) {
 		a.activate(keep)
 	}
-	for i := len(a.tabs) - 1; i >= 0; i-- {
-		if (left && i < keep) || (right && i > keep) {
-			a.removeTab(i)
-		}
+	for _, key := range keys {
+		a.closeChatTab(a.chatIndex(key))
 	}
 	a.reveal = true
 }
 
 func (a *app) removeTab(i int) {
+	a.detachChat(i)
+	t := &a.tabs[i]
+	if t.id != "" && t.kind == "" {
+		if d := t.saveDraft(t.draft); d != nil {
+			if a.closedDrafts == nil {
+				a.closedDrafts = map[string]*savedDraft{}
+			}
+			a.closedDrafts[t.id] = d
+		}
+	}
 	key := a.tabs[i].key
 	a.closeQueue(a.tabs[i].id)
 	a.hook("tab.close", fmt.Sprint(key))
@@ -247,6 +295,13 @@ func (a *app) removeTab(i int) {
 	}
 	a.trail = kept
 	a.cursor = pos
+}
+
+func (a *app) takeDraft(t *chatTab) {
+	if d := a.closedDrafts[t.id]; d != nil {
+		t.restoreDraft(d)
+		delete(a.closedDrafts, t.id)
+	}
 }
 
 func (a *app) browse(dir string) {

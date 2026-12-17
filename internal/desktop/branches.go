@@ -52,7 +52,19 @@ func (a *app) open(id string) {
 		a.startHistory()
 		return
 	}
+	if a.turn != nil {
+		// ACP replay shares the prompt transport. Defer it until idle.
+		a.visit(id)
+		a.tabs[a.current].cold = true
+		if a.draft == "" {
+			a.draft = a.retryDrafts[id]
+		}
+		return
+	}
 	pending := &chatTab{id: id, dir: dir, draft: a.retryDrafts[id]}
+	if d := a.closedDrafts[id]; d != nil {
+		pending.draft = d.Text
+	}
 	a.loading = pending
 	a.task(func() error {
 		rows, err := a.h.Load(id, dir)
@@ -297,6 +309,14 @@ func (a *app) replacePrompt(m acp.Event, skip int, text string) {
 }
 
 func (a *app) fork(m *acp.Event, skip int) {
+	a.forkSession(m, skip, "")
+}
+
+func (a *app) forkToPanel(side string) {
+	a.forkSession(nil, 0, side)
+}
+
+func (a *app) forkSession(m *acp.Event, skip int, side string) {
 	if a.busy || a.sid == "" {
 		return
 	}
@@ -351,7 +371,7 @@ func (a *app) fork(m *acp.Event, skip int) {
 			if p := t.pages; p != nil && p.cancel != nil {
 				p.cancel()
 			}
-			*t = chatTab{key: t.key, dir: dir, choice: a.liveSelection(id), chips: t.chips, files: t.files, selectionStart: t.selectionStart, selectionEnd: t.selectionEnd}
+			*t = chatTab{key: t.key, dir: dir, panels: t.panels, group: t.group, choice: a.liveSelection(id), chips: t.chips, files: t.files, selectionStart: t.selectionStart, selectionEnd: t.selectionEnd}
 			a.selectSession(id, rows)
 			if paged {
 				t.pages = &historyPages{loaded: true, ready: true, older: page.Older}
@@ -359,6 +379,12 @@ func (a *app) fork(m *acp.Event, skip int) {
 				a.messages = page.Events
 			}
 			a.hook("fork", id)
+			if side != "" {
+				if i := a.findTab(parent); i >= 0 {
+					a.activate(i)
+					a.openSide(side, id)
+				}
+			}
 			a.task(a.list)
 		})
 	})

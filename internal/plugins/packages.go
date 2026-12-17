@@ -73,7 +73,7 @@ func (p Proposal) Validate() error {
 		}
 	}
 	for _, grant := range p.Permissions {
-		if !slices.Contains([]string{"tools", "callTools", "files.read", "settings"}, grant) &&
+		if !slices.Contains([]string{"tools", "callTools", "files.read", "settings", "panel.tabs"}, grant) &&
 			!strings.HasPrefix(grant, "https:") && !strings.HasPrefix(grant, "process:/") {
 			return fmt.Errorf("unknown permission: %q", grant)
 		}
@@ -96,10 +96,56 @@ func (p Proposal) Install(dir, replace string) error {
 // outside the watched directory so users can recover their previous copy.
 func Install(dir, src, replace string) error {
 	b, err := os.ReadFile(filepath.Join(src, "plugin.json"))
+	if os.IsNotExist(err) {
+		return installPanelPackage(dir, src, replace)
+	}
 	if err != nil {
 		return err
 	}
 	code, err := os.ReadFile(filepath.Join(src, "main.lua"))
+	if err != nil {
+		return err
+	}
+	return installFiles(dir, replace, b, code)
+}
+
+// Import single-file panel plugins through the normal staged install and
+// digest approval path. Never evaluate a package-supplied SDK or service.
+func installPanelPackage(dir, src, replace string) error {
+	root, err := os.OpenRoot(src)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	b, err := root.ReadFile("zeron-plugin.json")
+	if err != nil {
+		return err
+	}
+	var manifest struct {
+		ID, Version, Entry, Service string
+		Permissions                 []string
+	}
+	if err = json.Unmarshal(b, &manifest); err != nil {
+		return err
+	}
+	if manifest.Service != "" || manifest.Entry != "" && manifest.Entry != "init.luau" {
+		return fmt.Errorf("expected a single-file init.luau panel plugin without a service")
+	}
+	for _, grant := range manifest.Permissions {
+		switch grant {
+		case "ui.add", "ui.change", "panel.tabs":
+		default:
+			return fmt.Errorf("unsupported Zeron permission %q", grant)
+		}
+	}
+	code, err := root.ReadFile("init.luau")
+	if err != nil {
+		return err
+	}
+	if err = checkPackageSyntax(string(code)); err != nil {
+		return fmt.Errorf("init.luau needs LuaJIT-compatible syntax: %w", err)
+	}
+	b, err = json.MarshalIndent(Package{ID: manifest.ID, Version: manifest.Version, API: 1, Origin: "Zeron panel import", Permissions: manifest.Permissions}, "", "  ")
 	if err != nil {
 		return err
 	}

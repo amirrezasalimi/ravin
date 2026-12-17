@@ -227,21 +227,20 @@ func (a *app) sessionList(c *ui.Context) {
 			selected = a.loading.id
 		}
 		active := selected == id && a.page == ""
-		if active && len(a.marked) == 0 || a.marked[id] {
-			row.Background(glass)
-		} else if row.Hovered() {
-			row.Background(wash)
-		}
+		tabStyle(row, active && len(a.marked) == 0 || a.marked[id], a.opts.Light)
 		row.Children(func() {
 			b := ui.Row(c.Key("open")).Grow(1).MinWidth(0).Height(30).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(name)
+			if !a.archiveOpen && !a.tabsLocked() && a.renaming != id {
+				b.Drag(draggedSession(id))
+			}
 			b.Children(func() {
 				ui.Row(c).Size(16, 16).Center().Children(func() {
 					color := muted.Alpha(.63)
 					if selected == id && a.page == "" {
 						color = ink.Alpha(.8)
 					}
-					if a.sid == id && a.asking {
-						if len(a.permissions) > 0 {
+					if a.turn != nil && a.turn.id == id {
+						if a.awaitingApproval() {
 							glyph(c, "side-chat").Size(14, 14).TextColor(ink)
 						} else {
 							ui.Spinner(c).Size(13, 13)

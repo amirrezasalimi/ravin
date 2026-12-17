@@ -15,6 +15,11 @@ import (
 )
 
 type app struct {
+	splitChange                    func()
+	passiveChat                    bool
+	panelSerial                    int
+	panelReady                     bool
+	panelActions                   map[string][]string
 	updates                        updateState
 	windowControls                 func(*ui.Context)
 	quota                          *quotaState
@@ -57,7 +62,11 @@ type app struct {
 
 // Each harness owns its own tabs and live session state.
 type connection struct {
-	compactModel *compactModelState
+	closedDrafts    map[string]*savedDraft
+	lastDraft       string
+	lastChips       []draftChip
+	lastAttachments []string
+	compactModel    *compactModelState
 	sessionSidebar
 	defaults                          selection
 	resuming                          *historyPages
@@ -180,19 +189,41 @@ func (a *app) receive(e acp.Event) {
 		}
 		return
 	}
+	var background *chatTab
+	if a.turn != nil {
+		if e.SessionID == "" {
+			e.SessionID = a.turn.id
+		}
+		i := a.turnIndex()
+		if i < 0 {
+			return
+		}
+		if i != a.current {
+			background = &a.tabs[i]
+		}
+	}
 	if e.Answer != nil || e.Form != nil {
 		if e.Form != nil && e.Form.Source == "" {
 			e.Form.Source = a.name
+		}
+		if background != nil {
+			background.permissions = append(background.permissions, e)
+			a.notice, a.noticeUntil = a.title(e.SessionID)+" needs your input", time.Now().Add(5*time.Second)
+			return
 		}
 		a.preferences = false
 		a.page = ""
 		a.permissions = append(a.permissions, e)
 		return
 	}
-	a.notify("stream", props{"session": e.SessionID, "id": e.MessageID, "role": e.Role, "text": e.Text, "tool": e.Tool, "replay": !a.asking})
+	messages, asking := a.messages, a.asking
+	if background != nil {
+		messages, asking = background.messages, background.asking
+	}
+	a.notify("stream", props{"session": e.SessionID, "id": e.MessageID, "role": e.Role, "text": e.Text, "tool": e.Tool, "replay": !asking})
 	if e.Tool != nil {
-		for i := len(a.messages) - 1; i >= 0 && e.Tool.ID != ""; i-- {
-			prev := &a.messages[i]
+		for i := len(messages) - 1; i >= 0 && e.Tool.ID != ""; i-- {
+			prev := &messages[i]
 			if prev.Role == "You" {
 				break
 			}
@@ -212,18 +243,22 @@ func (a *app) receive(e acp.Event) {
 	if e.Text == "" {
 		return
 	}
-	if e.Role == "You" {
+	if e.Role == "You" && background == nil {
 		a.follow = true
 	}
 	a.hook(strings.ToLower(e.Role), e.Text)
-	n := len(a.messages)
-	if n > 0 && e.Role != "Tool" && a.messages[n-1].Role == e.Role && a.messages[n-1].MessageID == e.MessageID && (e.Role != "You" || e.MessageID != "") {
-		a.messages[n-1].Text += e.Text
+	n := len(messages)
+	if n > 0 && e.Role != "Tool" && messages[n-1].Role == e.Role && messages[n-1].MessageID == e.MessageID && (e.Role != "You" || e.MessageID != "") {
+		messages[n-1].Text += e.Text
+		return
+	}
+	if e.At.IsZero() && asking {
+		e.At = time.Now()
+	}
+	if background != nil {
+		background.messages = append(messages, e)
 	} else {
-		if e.At.IsZero() && a.asking {
-			e.At = time.Now()
-		}
-		a.messages = append(a.messages, e)
+		a.messages = append(messages, e)
 	}
 }
 
@@ -293,6 +328,10 @@ func (a *app) compactSession() {
 }
 
 func (a *app) send() {
+	if a.turn != nil && !a.running(a.current) {
+		a.notice, a.noticeUntil = "Wait for the other chat to finish before sending", time.Now().Add(3*time.Second)
+		return
+	}
 	if a.tabs[a.current].kind != "" || a.disconnected() {
 		return
 	}
@@ -370,7 +409,7 @@ func (a *app) sendPrompt(text string, files ...acp.Attachment) {
 	id := a.sid
 	usageRevision := a.tabs[a.current].usageRevision
 	a.history = false
-	turn := &activeTurn{}
+	turn := &activeTurn{key: a.tabs[a.current].key, id: id}
 	a.turn = turn
 	a.asking, a.busy, a.problem = true, true, ""
 	a.receive(acp.Event{Role: "You", Text: text})
@@ -388,7 +427,7 @@ func (a *app) sendPrompt(text string, files ...acp.Attachment) {
 			generation.ElapsedMS = time.Since(start).Milliseconds()
 			generation.Turn = true
 		}
-		a.update(func() {
+		a.updateTurn(turn, func() {
 			a.asking = false
 			if err != nil && err != context.Canceled {
 				a.hook("error", err.Error())
@@ -409,7 +448,7 @@ func (a *app) sendPrompt(text string, files ...acp.Attachment) {
 		if err == nil {
 			listErr = a.list()
 		}
-		a.update(func() {
+		a.updateTurn(turn, func() {
 			if listErr != nil {
 				a.problem = listErr.Error()
 			}

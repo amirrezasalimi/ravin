@@ -34,7 +34,14 @@ func chip(c *ui.Context, label string) ui.Element {
 }
 
 func (a *app) view(c *ui.Context) {
+	defer func() {
+		if change := a.splitChange; change != nil {
+			a.splitChange = nil
+			change()
+		}
+	}()
 	a.initWorkspace()
+	a.preparePanels()
 	width, height := c.Size()
 	a.windowHeight, a.focused = height, c.WindowActive()
 	defer a.checkLatest(c)
@@ -114,7 +121,16 @@ func (a *app) view(c *ui.Context) {
 				a.fileWidth = a.lua.Files
 			}
 			center := func() {
+				if g := a.tabs[a.current].group; g != nil && !a.preferences && a.page == "" && a.loading == nil {
+					a.splitView(c, g.root)
+					return
+				}
 				panel := ui.Column(c.Key("center")).Fill().MinWidth(0).Padding(8, 16, 7).AlignItems(ui.Center).Background(canvas).Radius(12).Border(1, edge).Clip().Transition(ui.ElementTransition{Colors: true, Duration: 160 * time.Millisecond})
+				chat := !a.preferences && a.page == "" && a.loading == nil && a.tabs[a.current].kind == ""
+				if chat {
+					a.chatDrop(c, panel, a.tabs[a.current].key, "")
+				}
+				a.panelDrop(c, panel, "")
 				panel.Children(func() {
 					if len(a.permissions) > 0 {
 						a.content(c)
@@ -130,6 +146,9 @@ func (a *app) view(c *ui.Context) {
 							screen = "home"
 						}
 						a.surface(c, screen, nil, func() { a.content(c) })
+					}
+					if chat {
+						a.chatHandle(c, panel, a.current)
 					}
 				})
 			}
@@ -159,7 +178,7 @@ func (a *app) view(c *ui.Context) {
 func (a *app) content(c *ui.Context) {
 	t := a.lua
 	p := a.tabs[a.current].pages
-	if p != nil && a.loading == nil {
+	if p != nil && a.loading == nil && !a.passiveChat {
 		a.prepareHistory(p)
 	}
 	ui.Column(c).Fill().AlignItems(ui.Center).Justify(ui.Center).Gap(6).Children(func() {
@@ -172,6 +191,8 @@ func (a *app) content(c *ui.Context) {
 			} else {
 				ui.Column(c).Grow(1).Center().Children(func() { ui.Spinner(c).Size(18, 18).Label("Loading messages") })
 			}
+		} else if a.tabs[a.current].cold && a.turn != nil {
+			ui.Text(c, "History will load when the running prompt finishes.").TextColor(muted)
 		} else if a.turns != nil {
 			ui.Scroll(c.Key("turns")).Grow(1).MinHeight(0).FillWidth().AlignItems(ui.Center).Padding(32, 0, 24).Children(func() {
 				ui.Column(c).FillWidth().MaxWidth(t.Width + 26).Gap(t.MessageGap).Children(func() {

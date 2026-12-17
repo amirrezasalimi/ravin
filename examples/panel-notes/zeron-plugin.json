@@ -1,0 +1,7 @@
+{
+  "id": "panel-notes",
+  "name": "Panel notes",
+  "version": "1.0.0",
+  "entry": "init.luau",
+  "permissions": ["ui.add", "panel.tabs"]
+}

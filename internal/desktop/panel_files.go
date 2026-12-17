@@ -1,0 +1,725 @@
+package desktop
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
+	"github.com/egoist/mygo/ui/markdown"
+
+	"ravin/internal/background"
+)
+
+const documentLimit = 4 << 20
+
+type panelDocument struct {
+	code                              *editor.State
+	prose                             *ui.TextBuffer
+	version                           uint64
+	cached, query                     string
+	start, end                        int
+	find, focusFind, wrap             bool
+	zoom                              float32
+	imageBytes                        int
+	changed                           bool
+	image                             *ui.Bitmap
+	entries                           []os.DirEntry
+	original, problem, filter         string
+	preview, loading, saving, confirm bool
+}
+
+func (t *panelTab) dirty() bool {
+	d := t.view
+	if d == nil {
+		return false
+	}
+	if d.prose != nil && d.version != d.prose.Version() {
+		d.text()
+	}
+	return d.saving || d.changed || d.code != nil && d.code.Buffer.Modified()
+}
+
+func (d *panelDocument) text() string {
+	if d.prose == nil {
+		var out strings.Builder
+		d.code.Buffer.WriteTo(&out)
+		return out.String()
+	}
+	if v := d.prose.Version(); v != d.version {
+		d.cached, d.version = d.prose.String(), v
+		d.changed = d.cached != d.original
+	}
+	return d.cached
+}
+
+func (s *panelSet) dirty() bool {
+	return s != nil && (slices.ContainsFunc(s.left.tabs, (*panelTab).dirty) || slices.ContainsFunc(s.right.tabs, (*panelTab).dirty))
+}
+
+func (a *app) hasFileEdits() bool {
+	check := func(t chatTab) bool { return t.panels.dirty() }
+	if slices.ContainsFunc(a.tabs, check) {
+		return true
+	}
+	for _, conn := range a.connections {
+		if conn != a.connection && slices.ContainsFunc(conn.tabs, check) {
+			return true
+		}
+	}
+	return false
+}
+
+func documentIcon(name string) string {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".md", ".markdown":
+		return "file-markdown"
+	case ".txt":
+		return "file-text"
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp":
+		return "file-image"
+	case ".json", ".csv", ".toml", ".yaml":
+		return "file-data"
+	}
+	return "file-code"
+}
+
+func (a *app) openDocument(side, path string) {
+	a.openDocumentAt(side, path, 0)
+}
+
+func (a *app) openDocumentAt(side, path string, line int) {
+	t := &panelTab{Kind: "files", Key: path, Icon: documentIcon(path), Title: filepath.Base(path)}
+	if path == a.cwd {
+		t.Title, t.Icon = "File viewer", "folder"
+	}
+	a.openPanel(side, t)
+	if t.ID != 0 {
+		a.loadDocument(t)
+	}
+	if line > 0 {
+		a.panelSet().side(side).active.line = line
+	}
+}
+
+// Publish only to the tab that started the read, even after a move or a
+// project switch. Superseded reads never replace a new editor.
+func (a *app) loadDocument(t *panelTab) {
+	pending := &panelDocument{loading: true}
+	t.view = pending
+	dir, key, kind := a.cwd, t.Key, t.Kind
+	go func() {
+		d := &panelDocument{}
+		var err error
+		if kind == "files" {
+			err = d.read(dir, key)
+		} else {
+			err = d.git(a.ctx, dir, kind, key)
+		}
+		if err != nil {
+			d.problem = err.Error()
+		}
+		a.update(func() {
+			if t.view != pending {
+				return
+			}
+			if t.restore {
+				d.preview = t.preview && d.prose != nil && t.Icon == "file-markdown"
+				d.wrap = t.wrap
+				if d.code != nil {
+					d.code.SoftWrap = t.wrap
+				}
+				t.restore = false
+			}
+			t.view = d
+			if d.entries != nil {
+				t.Icon = "folder"
+			}
+		})
+	}()
+}
+
+func (d *panelDocument) read(dir, path string) error {
+	rel, err := filepath.Rel(dir, path)
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	info, err := root.Stat(rel)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() && !info.Mode().IsRegular() {
+		return fmt.Errorf("Not a regular file")
+	}
+	f, err := root.Open(rel)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if info.IsDir() {
+		d.entries, err = f.ReadDir(-1)
+		slices.SortFunc(d.entries, func(x, y os.DirEntry) int {
+			if x.IsDir() != y.IsDir() {
+				if x.IsDir() {
+					return -1
+				}
+				return 1
+			}
+			return strings.Compare(strings.ToLower(x.Name()), strings.ToLower(y.Name()))
+		})
+		return err
+	}
+	if documentIcon(path) == "file-image" {
+		if info.Size() > 32<<20 {
+			return fmt.Errorf("Image exceeds 32 MiB")
+		}
+		data, err := io.ReadAll(io.LimitReader(f, 32<<20))
+		if err != nil {
+			return err
+		}
+		img := draftFile{}
+		img.PNG = data
+		d.imageBytes = len(data)
+		d.image = img.bitmap(3000)
+		if d.image == nil {
+			return fmt.Errorf("Unsupported or oversized image")
+		}
+		return nil
+	}
+	data, err := io.ReadAll(io.LimitReader(f, documentLimit+1))
+	if err != nil {
+		return err
+	}
+	if len(data) > documentLimit {
+		return fmt.Errorf("File exceeds 4 MiB")
+	}
+	if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
+		return fmt.Errorf("Binary file")
+	}
+	d.setCode(path, string(data))
+	return nil
+}
+
+func (d *panelDocument) setCode(name, text string) {
+	d.original = text
+	if icon := documentIcon(name); icon == "file-markdown" || icon == "file-text" {
+		d.prose = ui.NewTextBuffer(text)
+		d.cached, d.version, d.wrap = text, d.prose.Version(), true
+		return
+	}
+	b := editor.NewBuffer(text)
+	b.SetLanguage(editor.LanguageForText(name, text))
+	d.code = &editor.State{Buffer: b, Label: filepath.Base(name), NoScrollPastEnd: true}
+}
+
+func (d *panelDocument) git(parent context.Context, dir, kind, key string) error {
+	ctx, cancel := context.WithTimeout(parent, 12*time.Second)
+	defer cancel()
+	args := []string{"--no-pager", "-C", dir}
+	switch kind {
+	case "history":
+		args = append(args, "log", "-100", "--format=%H %s")
+	case "commit":
+		args = append(args, "show", "--no-ext-diff", "--no-textconv", "--color=never", key, "--")
+	case "changes":
+		args = append(args, "diff", "--no-ext-diff", "--no-textconv", "--color=never", "HEAD", "--")
+	}
+	cmd := background.CommandContext(ctx, "git", args...)
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err = cmd.Start(); err != nil {
+		return err
+	}
+	data, err := io.ReadAll(io.LimitReader(out, documentLimit+1))
+	if err != nil || len(data) > documentLimit {
+		cancel()
+	}
+	wait := cmd.Wait()
+	if err != nil {
+		return err
+	}
+	if len(data) > documentLimit {
+		return fmt.Errorf("Git output exceeds 4 MiB")
+	}
+	if wait != nil {
+		return fmt.Errorf("%v: %s", wait, strings.TrimSpace(stderr.String()))
+	}
+	if len(data) == 0 {
+		return fmt.Errorf("No tracked changes")
+	}
+	d.setCode("changes.diff", strings.ToValidUTF8(string(data), "�"))
+	d.code.ReadOnly = true
+	return nil
+}
+
+func (a *app) documentPanel(c *ui.Context, side string, t *panelTab) {
+	d := t.view
+	if d == nil {
+		a.loadDocument(t)
+		d = t.view
+	}
+	if d.loading {
+		ui.Spinner(c).Size(16, 16).Label("Loading")
+		return
+	}
+	if t.line > 0 {
+		d.preview = false
+	}
+	defer func() {
+		if d.preview != t.preview || d.wrap != t.wrap {
+			t.preview, t.wrap = d.preview, d.wrap
+			a.workspaceDirty = true
+		}
+	}()
+	rel, _ := filepath.Rel(a.cwd, t.Key)
+	data := props{"path": t.Key, "relative": rel, "side": side, "kind": t.Kind, "dirty": t.dirty()}
+	a.surface(c, "fileViewerHeader", data, func() {
+		bar := ui.Row(c.Key("tools")).FillWidth().Height(40).PaddingX(4).Gap(2).AlignItems(ui.Center)
+		width := bar.Bounds().W
+		bar.Children(func() {
+			if t.Kind == "files" && t.Key != a.cwd {
+				fadingTitle(c, rel, muted)
+			} else {
+				fadingTitle(c, filepath.Base(a.cwd), muted)
+			}
+			if t.dirty() && flat(c, "Save").Disabled(d.saving).Tooltip("Save  ⌘S").Clicked() {
+				a.saveDocument(t)
+			}
+			if (d.code != nil || d.prose != nil) && t.Kind != "history" {
+				if !d.preview {
+					if action(c, "search", "Find  ⌘F", false) {
+						d.toggleFind()
+					}
+					if width >= 440 && action(c, "wrap-text", "Wrap lines  ⌥Z", false) {
+						d.toggleWrap()
+					}
+				}
+				if t.Icon == "file-markdown" {
+					if width >= 440 {
+						ui.Row(c.Key("format")).Radius(7).Padding(2).Background(wash).Children(func() {
+							for _, name := range []string{"Preview", "Source"} {
+								b := flat(c, name)
+								tabStyle(b, d.preview == (name == "Preview"), a.opts.Light)
+								if b.Clicked() {
+									d.preview = name == "Preview"
+								}
+							}
+						})
+					} else {
+						icon := "eye"
+						if d.preview {
+							icon = "file-code"
+						}
+						if action(c, icon, "Toggle Markdown preview", false) {
+							d.preview = !d.preview
+						}
+					}
+				}
+			}
+			if d.image != nil {
+				z := d.zoom
+				if z == 0 {
+					z = 1
+				}
+				if action(c, "minus", "Zoom out", false) {
+					d.zoom = max(.02, z/1.25)
+				}
+				label := "Fit"
+				if d.zoom != 0 {
+					label = fmt.Sprintf("%.0f%%", 100*d.zoom)
+				}
+				if flat(c, label).Clicked() {
+					if d.zoom == 0 {
+						d.zoom = 1
+					} else {
+						d.zoom = 0
+					}
+				}
+				if action(c, "plus", "Zoom in", false) {
+					d.zoom = min(32, z*1.25)
+				}
+			}
+			file := t.Kind == "files" && t.Key != a.cwd
+			if file && width >= 640 {
+				if action(c, "copy", "Copy path", false) {
+					c.WriteClipboard(t.Key)
+				}
+				if action(c, "folder", "Reveal in folder", false) {
+					go mygo.Shell.ShowItemInFolder(t.Key)
+				}
+				if action(c, "arrow-up-right", "Open externally", false) {
+					a.openExternalFile(t.Key)
+				}
+			}
+			more := ui.ButtonBase(c.Key("more")).Size(28, 28).Radius(6).Center().Label("More file actions").Tooltip("More")
+			if more.Hovered() {
+				more.Background(wash)
+			}
+			more.Children(func() { glyph(c, "more-horizontal").TextColor(muted) })
+			more.Menu(func(m *ui.Menu) {
+				if file {
+					if m.Item("Parent folder").Icon(menuIcon("folder")).Chosen() {
+						a.openDocument(side, filepath.Dir(t.Key))
+					}
+					if m.Item("Copy relative path").Icon(menuIcon("copy")).Chosen() {
+						c.WriteClipboard(rel)
+					}
+					if m.Item("Copy path").Chosen() {
+						c.WriteClipboard(t.Key)
+					}
+					if m.Item("Reveal in folder").Chosen() {
+						go mygo.Shell.ShowItemInFolder(t.Key)
+					}
+					if m.Item("Open externally").Chosen() {
+						a.openExternalFile(t.Key)
+					}
+					if m.Item("Add to chat").Icon(menuIcon("clip")).Chosen() {
+						a.attachDocument(d, rel)
+					}
+					if !d.preview && (d.prose != nil || d.code != nil) && m.Item("Wrap lines").Icon(menuIcon("wrap-text")).Chosen() {
+						d.toggleWrap()
+					}
+				}
+				if m.Item("Reload").Icon(menuIcon("refresh")).Disabled(d.saving).Chosen() {
+					if t.dirty() {
+						d.confirm = true
+					} else {
+						a.loadDocument(t)
+					}
+				}
+			})
+		})
+	})
+	if d.confirm {
+		ui.Row(c).AlignItems(ui.Center).Children(func() {
+			if flat(c, "Discard changes").Clicked() {
+				a.loadDocument(t)
+			}
+			if flat(c, "Keep editing").Clicked() {
+				d.confirm = false
+			}
+		})
+	}
+	if d.problem != "" {
+		ui.Text(c, d.problem).FillWidth().FontSize(12).TextColor(muted).Selectable()
+	}
+	a.surface(c, "fileViewer", data, func() {
+		switch {
+		case d.entries != nil:
+			ui.TextInput(c.Key("filter"), &d.filter).Placeholder("Filter files…").FillWidth()
+			ui.Scroll(c.Key(t.Key)).Grow(1).MinHeight(0).FillWidth().Children(func() {
+				for _, e := range d.entries {
+					if !strings.Contains(strings.ToLower(e.Name()), strings.ToLower(d.filter)) {
+						continue
+					}
+					path := filepath.Join(t.Key, e.Name())
+					icon := documentIcon(path)
+					if e.IsDir() {
+						icon = "folder"
+					}
+					row := props{"name": e.Name(), "path": path, "directory": e.IsDir()}
+					r := ui.Column(c.Key(path)).FillWidth()
+					r.ContextMenu(func(m *ui.Menu) {
+						if m.Item("Open in other split").Chosen() {
+							other := "left"
+							if side == "left" {
+								other = "right"
+							}
+							a.openDocument(other, path)
+						}
+						if m.Item("Copy path").Chosen() {
+							c.WriteClipboard(path)
+						}
+						if m.Item("Add to chat").Chosen() {
+							a.addPath(path)
+						}
+						a.pluginMenu(c, m, "file", row)
+					})
+					r.Children(func() {
+						a.surface(c, "fileRow", row, func() {
+							if nav(c, icon, e.Name(), false) {
+								a.openDocument(side, path)
+							}
+						})
+					})
+				}
+			})
+		case d.image != nil:
+			if d.zoom == 0 {
+				ui.Image(c, d.image).Fill().Fit(ui.Contain)
+				return
+			}
+			w, h := d.image.Size()
+			ui.ScrollBoth(c.Key("zoom")).Fill().Children(func() { ui.Image(c, d.image).Size(float32(w)*d.zoom, float32(h)*d.zoom) })
+		case d.code == nil && d.prose == nil:
+			return
+		case t.Kind == "history":
+			ui.Scroll(c.Key("commits")).Fill().Children(func() {
+				for line := range strings.SplitSeq(d.original, "\n") {
+					sha, subject, ok := strings.Cut(line, " ")
+					if !ok || len(sha) < 7 {
+						continue
+					}
+					a.surface(c, "gitCommit", props{"sha": sha, "subject": subject}, func() {
+						if nav(c.Key(sha), "git-commit", subject, false) {
+							commit := &panelTab{Kind: "commit", Key: sha, Title: sha[:7], Icon: "git-commit"}
+							a.openPanel(side, commit)
+							if commit.ID != 0 {
+								a.loadDocument(commit)
+							}
+						}
+					})
+				}
+			})
+		case d.preview:
+			ui.Scroll(c.Key("rendered")).Fill().Children(func() {
+				text := d.text()
+				markdown.View(c, text, &markdown.Options{Theme: &markdown.Theme{Font: contentFont(text), Text: ink, Strong: ink, CodeColors: a.codeColors(c)}, CodeBlock: a.codeRenderer(), Block: a.blockRenderer()}).Direction(ui.LeftToRight).FillWidth().Selectable()
+			})
+		default:
+			var view ui.Element
+			if d.prose != nil {
+				view = d.proseView(c, t.Title)
+				if t.line > 0 {
+					s := d.prose.Snapshot()
+					start, end := s.LineRange(min(t.line, s.LineCount()) - 1)
+					view.SetTextSelection(start, end)
+				}
+			} else {
+				d.code.Theme = a.codeColors(c)
+				if t.line > 0 {
+					d.code.GoTo(editor.Pos{Line: min(t.line, d.code.Buffer.LineCount()) - 1})
+				}
+				view = editor.View(c.Key("source"), d.code).Fill()
+			}
+			t.line = 0
+			if view.Focused() && view.Shortcut(ui.Alt, ui.KeyZ) {
+				d.toggleWrap()
+			}
+			if view.Focused() && view.Shortcut(ui.Super, ui.KeyS) && t.dirty() && !d.saving {
+				a.saveDocument(t)
+			}
+		}
+	})
+	if t.Kind == "files" && (d.prose != nil || d.code != nil || d.image != nil) {
+		ui.Row(c.Key("status")).Height(26).Shrink(0).FillWidth().PaddingX(4).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, d.status(t)).TextColor(faint).FontSize(11).MaxLines(1).Ellipsis("…")
+		})
+	}
+}
+
+func (a *app) openExternalFile(path string) {
+	go func() {
+		if err := mygo.Shell.OpenPath(path); err != nil {
+			a.update(func() { a.problem = err.Error() })
+		}
+	}()
+}
+
+func (d *panelDocument) status(t *panelTab) string {
+	var parts []string
+	size := len(d.original)
+	if d.image != nil {
+		w, h := d.image.Size()
+		parts = append(parts, fmt.Sprintf("%d × %d", w, h), strings.ToUpper(strings.TrimPrefix(filepath.Ext(t.Key), ".")))
+		size = d.imageBytes
+	} else {
+		var lines int
+		if d.prose != nil {
+			lines = d.prose.LineCount()
+			size = d.prose.ByteLen()
+			if t.Icon == "file-markdown" {
+				parts = append(parts, "Markdown")
+			} else {
+				parts = append(parts, "Plain text")
+			}
+		} else {
+			lines = d.code.Buffer.LineCount()
+			size = d.code.Buffer.Len()
+			if lang := d.code.Buffer.Language(); lang != nil {
+				parts = append(parts, lang.Name)
+			}
+		}
+		if lines == 1 {
+			parts = append(parts, "1 line")
+		} else {
+			parts = append(parts, fmt.Sprintf("%d lines", lines))
+		}
+	}
+	switch {
+	case size < 1024:
+		parts = append(parts, fmt.Sprintf("%d B", size))
+	case size < 1<<20:
+		parts = append(parts, fmt.Sprintf("%.0f KB", float64(size)/1024))
+	default:
+		parts = append(parts, fmt.Sprintf("%.1f MB", float64(size)/(1<<20)))
+	}
+	return strings.Join(parts, "  ·  ")
+}
+
+func (d *panelDocument) toggleWrap() {
+	d.wrap = !d.wrap
+	if d.code != nil {
+		d.code.SoftWrap = d.wrap
+	}
+}
+
+func (d *panelDocument) toggleFind() {
+	if d.code != nil {
+		d.code.Find("")
+		return
+	}
+	d.find = !d.find
+	d.focusFind = d.find
+}
+
+func (d *panelDocument) proseView(c *ui.Context, title string) ui.Element {
+	next, closeFind := false, false
+	if d.find {
+		ui.Row(c.Key("find")).FillWidth().AlignItems(ui.Center).Children(func() {
+			field := ui.TextInput(c.Key("query"), &d.query).Grow(1).MinWidth(0).Placeholder("Find")
+			if d.focusFind {
+				field.Focus()
+				d.focusFind = false
+			}
+			next = action(c, "arrow-right", "Find next", false) || field.Submitted()
+			closeFind = action(c, "close", "Close find", false) || field.Shortcut(0, ui.KeyEscape)
+		})
+	}
+	// MyGo's Start alignment resolves the first strong character separately
+	// for each paragraph. Forcing RTL on the container would pin every line
+	// to the right, including English paragraphs in a Persian document.
+	view := ui.TextAreaBufferBase(c.Key(d.prose), d.prose).Label(title).Fill().Padding(8).Font("Ravin Vazir UI, ui-monospace").FontSize(14).FixedLineHeight(21).TextColor(ink).Direction(ui.LeftToRight).ReadOnly(d.saving).FocusRing(false)
+	if !d.wrap {
+		view.NoWrap()
+	}
+	if view.Focused() && view.Shortcut(ui.Super, ui.KeyF) {
+		d.toggleFind()
+		c.After(0)
+	}
+	if closeFind {
+		d.find = false
+		view.Focus()
+	}
+	if next && d.query != "" {
+		text := d.text()
+		offset := len(d.prose.Slice(0, max(d.start, d.end)))
+		at := strings.Index(text[offset:], d.query)
+		if at < 0 {
+			at = strings.Index(text, d.query)
+		} else {
+			at += offset
+		}
+		if at >= 0 {
+			start := utf8.RuneCountInString(text[:at])
+			view.SetTextSelection(start, start+utf8.RuneCountInString(d.query))
+		}
+	}
+	d.start, d.end = view.TextSelection()
+	return view
+}
+
+func (a *app) attachDocument(d *panelDocument, rel string) {
+	chip := draftChip{Path: rel}
+	if !d.preview && d.prose != nil && d.start != d.end {
+		s := d.prose.Snapshot()
+		chip.First, chip.Last = s.LineAt(min(d.start, d.end))+1, s.LineAt(max(d.start, d.end)-1)+1
+	} else if !d.preview && d.code != nil {
+		sel := d.code.Selection()
+		if sel.End() > sel.Start() {
+			snap := d.code.Buffer.Snapshot()
+			chip.First, chip.Last = snap.LineOf(sel.Start())+1, snap.LineOf(sel.End()-1)+1
+		}
+	}
+	if err := a.tabs[a.current].addChip(chip); err != nil {
+		a.problem = err.Error()
+	}
+}
+
+func (a *app) saveDocument(t *panelTab) {
+	d := t.view
+	dir, path, original, text := a.cwd, t.Key, d.original, d.text()
+	d.saving = true
+	if d.code != nil {
+		d.code.ReadOnly = true
+	}
+	go func() {
+		err := writeDocument(dir, path, original, text)
+		a.update(func() {
+			d.saving = false
+			if d.code != nil {
+				d.code.ReadOnly = false
+			}
+			if err != nil {
+				d.problem = err.Error()
+				return
+			}
+			if d.code != nil {
+				d.code.Buffer.MarkSaved()
+			}
+			d.original, d.problem, d.confirm, d.changed = text, "", false, false
+			a.notify("file.saved", props{"path": path, "cwd": dir})
+		})
+	}()
+}
+
+func writeDocument(dir, path, original, text string) error {
+	rel, err := filepath.Rel(dir, path)
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	info, err := root.Lstat(rel)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Size() != int64(len(original)) {
+		return fmt.Errorf("File changed on disk. Reload before saving.")
+	}
+	current, err := root.ReadFile(rel)
+	if err != nil {
+		return err
+	}
+	if string(current) != original {
+		return fmt.Errorf("File changed on disk. Reload before saving.")
+	}
+	tmp := filepath.Join(filepath.Dir(rel), fmt.Sprintf(".ravin-%d", time.Now().UnixNano()))
+	f, err := root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	defer root.Remove(tmp)
+	_, err = f.WriteString(text)
+	if err == nil {
+		err = f.Chmod(info.Mode().Perm())
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	return root.Rename(tmp, rel)
+}

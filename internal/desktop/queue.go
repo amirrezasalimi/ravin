@@ -15,8 +15,58 @@ import (
 // All turn fields are accessed on the UI thread. Never let a delayed cancel
 // or steer reach a subsequent prompt.
 type activeTurn struct {
+	key                    int
+	id                     string
 	done, stopped, pending bool
 	err                    error
+}
+
+// Run a synchronous UI-thread callback against the prompt's tab without
+// navigating, changing project, or firing activation hooks. Slice positions
+// and pointers can both change when tabs are reordered, added or closed.
+func (a *app) updateTurn(turn *activeTurn, apply func()) {
+	a.update(func() {
+		if turn != a.turn {
+			return
+		}
+		if a.running(a.current) {
+			apply()
+			return
+		}
+		i := a.turnIndex()
+		if i < 0 {
+			return
+		}
+		current, dir := a.current, a.cwd
+		follow, focus, picker, latest := a.follow, a.focusPrompt, a.picker, a.syncLatest
+		a.switchState(i)
+		a.cwd, a.syncLatest = a.tabs[i].dir, nil
+		apply()
+		a.switchState(current)
+		a.cwd, a.follow, a.focusPrompt, a.picker, a.syncLatest = dir, follow, focus, picker, latest
+		if a.turn == nil {
+			a.warmTab()
+		}
+	})
+}
+
+func (a *app) turnIndex() int {
+	if a.running(a.current) {
+		return a.current
+	}
+	for i := range a.tabs {
+		if a.running(i) {
+			return i
+		}
+	}
+	return -1
+}
+
+func (a *app) awaitingApproval() bool {
+	if i := a.turnIndex(); i >= 0 && i != a.current {
+		return len(a.tabs[i].permissions) > 0
+	}
+	return len(a.permissions) > 0
 }
 
 func (a *app) finishTurn() {
@@ -94,6 +144,9 @@ func (a *app) queueDo(op string) {
 }
 
 func (a *app) queueEvent(cmd queueCommand) error {
+	if a.turn != nil && !a.running(a.current) {
+		return fmt.Errorf("another chat is working")
+	}
 	tab := &a.tabs[a.current]
 	if tab.kind != "" || a.sid == "" {
 		return fmt.Errorf("queue needs an active chat")
@@ -195,7 +248,7 @@ func (a *app) queueEvent(cmd queueCommand) error {
 		turn.pending = true
 		go func() {
 			err := steer.Steer(id, text)
-			a.update(func() {
+			a.updateTurn(turn, func() {
 				turn.pending = false
 				if err != nil {
 					a.problem = err.Error()

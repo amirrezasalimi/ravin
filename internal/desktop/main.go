@@ -105,10 +105,29 @@ func Run() {
 		}
 		a.update = w.Update
 		a.watchReleases()
+		var confirming, discard bool
 		w.OnClose(func(e *mygo.CloseEvent) {
 			if a.updates.installing {
 				e.PreventDefault()
 				w.Update(func() { a.updates.open = true })
+				return
+			}
+			if !discard && a.hasFileEdits() {
+				e.PreventDefault()
+				if confirming {
+					return
+				}
+				confirming = true
+				go func() {
+					r, err := mygo.Dialog.Message(mygo.MessageOptions{Parent: w, Message: "Discard unsaved file edits?", Detail: "Return to the file viewer to save your changes.", Buttons: []string{"Cancel", "Discard and close"}, DestructiveButtons: []int{1}})
+					w.Update(func() {
+						confirming = false
+						if err == nil && r.Button == 1 {
+							discard = true
+							w.Close()
+						}
+					})
+				}()
 			}
 		})
 		w.OnBlur(func() { w.Update(a.cancelLatest) })
@@ -120,7 +139,7 @@ func Run() {
 				{Label: "File", Submenu: []*mygo.MenuItem{
 					{Label: "New Chat", Accelerator: "Cmd+N", Click: func(*mygo.MenuItem, *mygo.Window) { w.Update(a.newTab) }},
 					{Label: "Close Tab", Accelerator: "Cmd+W", Click: func(*mygo.MenuItem, *mygo.Window) {
-						w.Update(func() { a.closeTab(a.current) })
+						w.Update(func() { a.closeChatTab(a.current) })
 					}},
 				}},
 				{Role: mygo.RoleEditMenu},

@@ -1,7 +1,6 @@
 package desktop
 
 import (
-	"regexp"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -9,32 +8,6 @@ import (
 
 	"ravin/internal/acp"
 )
-
-var promptURL = regexp.MustCompile("https?://[^\\s<>\"`]+")
-
-// Keep prompt text literal, including Markdown punctuation around web links.
-func promptText(c *ui.Context, text string) ui.Element {
-	if !strings.Contains(text, "://") {
-		return ui.Text(c, text)
-	}
-	return ui.RichText(c).Children(func() {
-		at := 0
-		for _, pos := range promptURL.FindAllStringIndex(text, -1) {
-			url := strings.TrimRight(text[pos[0]:pos[1]], ".,;:!?]}")
-			if strings.Count(url, ")") > strings.Count(url, "(") {
-				url = strings.TrimSuffix(url, ")")
-			}
-			if pos[0] > at {
-				ui.Text(c, text[at:pos[0]])
-			}
-			ui.Link(c, url, url).TextColor(c.Theme().Accent).Underline()
-			at = pos[0] + len(url)
-		}
-		if at < len(text) {
-			ui.Text(c, text[at:])
-		}
-	})
-}
 
 type messageSpan struct{ start, end int }
 type transcriptLayout struct {
@@ -273,7 +246,7 @@ func (a *app) drawEditor(c *ui.Context, tab *chatTab) {
 func (a *app) message(c *ui.Context, i int, m acp.Event, streaming, bubble bool) {
 	var line ui.Element
 	if bubble {
-		line = contentText(promptText(c, m.Text), m.Text).FontSize(15).LineHeight(1.5).Selectable().TextColor(ink).AlignSelf(ui.End).MaxWidthPercent(80).Background(wash).Radius(16).Padding(10, 16)
+		line = contentText(a.promptText(c, m.Text), m.Text).FontSize(15).LineHeight(1.5).Selectable().TextColor(ink).AlignSelf(ui.End).MaxWidthPercent(80).Background(wash).Radius(16).Padding(10, 16)
 	} else {
 		line = ui.Column(c).Direction(textDirection(m.Text)).FillWidth()
 		line.Children(func() {
@@ -282,7 +255,7 @@ func (a *app) message(c *ui.Context, i int, m acp.Event, streaming, bubble bool)
 				render = markdown.Stream
 			}
 			accent := c.Theme().Accent
-			render(c, m.Text, &markdown.Options{CodeBlock: a.codeRenderer(), Block: a.blockRenderer(), Theme: &markdown.Theme{
+			render(c, linkMessagePaths(m.Text, a.cwd), &markdown.Options{OnLink: a.messageLink(c), CodeLink: codePath(a.cwd), CodeBlock: a.codeRenderer(), Block: a.blockRenderer(), Theme: &markdown.Theme{
 				Font: contentFont(m.Text), FontSize: 15, Text: ink, Muted: muted, Link: accent, Code: accent, CodeBackground: accent.Alpha(.1), CodeColors: a.codeColors(c),
 				BlockSpacing: 1, ItemSpacing: .4, TableHeader: wash, TableBorder: edge, TableCellPadding: [2]float32{1, .5},
 			}}).FillWidth().Selectable()

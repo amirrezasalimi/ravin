@@ -17,6 +17,27 @@ var frost = ui.RGB(20, 21, 23)
 var edge = ui.RGBA(255, 255, 255, .065)
 var icons = map[string]*ui.SVG{}
 
+// Zeron ds/palettes: selected.flat.bg, pressed, hover.
+func tabStyle(e ui.Element, active, light bool) {
+	e.Selected(active)
+	switch {
+	case e.Pressed():
+		if light {
+			e.Background(ink.Alpha(.08))
+		} else {
+			e.Background(ink.Alpha(.09))
+		}
+	case active:
+		if light {
+			e.Background(ink.Alpha(.07))
+		} else {
+			e.Background(ink.Alpha(.14))
+		}
+	case e.Hovered():
+		e.Background(ink.Alpha(.05))
+	}
+}
+
 // Zeron 83e151355fd61f063cc3ab758b50d16f6ae5eb08: apps/zgx/ui/assets/icons/ui, assets/icons and
 // apps/landing/src/assets/agents/opencode.svg (MIT, ../theme/ZERON-LICENSE).
 //
@@ -33,6 +54,13 @@ var iconNames = func() []string {
 }()
 
 func glyph(c *ui.Context, name string) ui.Element {
+	if name == "file-text" || name == "file-markdown" {
+		variant := "light"
+		if c.Theme().Dark {
+			variant = "dark"
+		}
+		name = "symbol-" + strings.TrimPrefix(name, "file-") + "-" + variant
+	}
 	return ui.Icon(c, glyphSVG(name)).Size(16, 16).TextColor(ink)
 }
 
@@ -146,18 +174,18 @@ func (a *app) shortcuts(c *ui.Context) {
 		a.searching = true
 	}
 	if c.Shortcut(ui.Super|ui.Shift, ui.KeyB) {
-		a.toggleFiles()
+		a.togglePanel()
 	}
-	if a.busy {
+	if a.tabsLocked() {
 		return
 	}
 	if c.Shortcut(ui.Super, ui.KeyT) || c.Shortcut(ui.Super, ui.KeyN) {
 		a.newTab()
 	}
 	if c.Shortcut(ui.Super, ui.KeyW) {
-		a.closeTab(a.current)
+		a.closeChatTab(a.current)
 	}
-	if c.Shortcut(ui.Super, ui.KeyR) && a.h != nil && a.tabs[a.current].kind == "" {
+	if !a.busy && c.Shortcut(ui.Super, ui.KeyR) && a.h != nil && a.tabs[a.current].kind == "" {
 		a.refresh()
 	}
 }
@@ -228,10 +256,10 @@ func (a *app) bar(c *ui.Context) {
 				ui.Row(c).Width(6)
 			},
 			"navigation": func(widget) {
-				if iconAction(c, "arrow-left", "Back", a.busy || a.cursor == 0, 26, 20) {
+				if iconAction(c, "arrow-left", "Back", a.tabsLocked() || a.cursor == 0, 26, 20) {
 					a.navigate(-1)
 				}
-				if iconAction(c, "arrow-right", "Forward", a.busy || a.cursor+1 >= len(a.trail), 26, 20) {
+				if iconAction(c, "arrow-right", "Forward", a.tabsLocked() || a.cursor+1 >= len(a.trail), 26, 20) {
 					a.navigate(1)
 				}
 				ui.Row(c).Width(6)
@@ -245,8 +273,8 @@ func (a *app) bar(c *ui.Context) {
 			"extensions": func(widget) { a.panel(c, "header") },
 			"actions":    func(widget) { a.sessionActions(c) },
 			"files": func(widget) {
-				if action(c, "right", "Project files  ⇧⌘B", false) {
-					a.toggleFiles()
+				if action(c, "right", "Toggle panel  ⇧⌘B", false) {
+					a.togglePanel()
 				}
 			},
 		})
@@ -257,55 +285,74 @@ type draggedTab int
 
 func (a *app) tabStrip(c *ui.Context) {
 	var change func()
-	locked := a.busy || a.turn != nil
+	locked := a.tabsLocked()
 	focusIndex := -1
 	var targets []ui.Element
-	ui.ScrollHorizontal(c).MarginLeft(7).Height(32).Grow(1).MinWidth(0).Gap(4).Scrollbars(false).AlignItems(ui.Center).Children(func() {
-		for i, t := range a.tabs {
+	indices := a.visibleChats()
+	strip := ui.ScrollHorizontal(c.Key("chat-tabs")).MarginLeft(7).Height(32).Grow(1).MinWidth(0).Gap(2).Scrollbars(false).AlignItems(ui.Center)
+	if key, ok := ui.Drop[draggedPane](strip); ok && !locked {
+		if i := a.chatIndex(int(key)); i >= 0 {
+			change = func() { a.detachChat(i); a.activate(i) }
+		}
+	}
+	strip.Children(func() {
+		for pos, i := range indices {
+			t := a.tabs[i]
 			tab := ui.Row(c.Key(t.key)).Height(28).Shrink(0).Gap(6).PaddingX(4).Radius(8).AlignItems(ui.Center)
 			targets = append(targets, tab)
 			active := i == a.current && a.loading == nil
-			tab.Focusable().Selected(active).Cursor(ui.CursorPointer)
+			running := a.running(i)
+			tab.Focusable().Cursor(ui.CursorPointer)
 			if !locked {
 				tab.Drag(draggedTab(t.key))
+				if t.kind == "" {
+					if pane, ok := ui.DragOver[draggedPane](tab); ok && int(pane) != t.key {
+						tab.Border(1, c.Theme().Accent)
+					}
+					if pane, ok := ui.Drop[draggedPane](tab); ok {
+						change = func() { a.splitChat(t.key, "right", "", int(pane)) }
+					}
+					if id, ok := ui.DragOver[draggedSession](tab); ok && string(id) != t.id {
+						tab.Border(1, c.Theme().Accent)
+					}
+					if id, ok := ui.Drop[draggedSession](tab); ok {
+						change = func() { a.splitChat(t.key, "right", string(id), -1) }
+					}
+				}
 				if key, ok := ui.DragOver[draggedTab](tab); ok && int(key) != t.key {
 					tab.Border(1, ink.Alpha(.45))
 				}
 				if key, ok := ui.Drop[draggedTab](tab); ok {
 					for from, src := range a.tabs {
 						if src.key == int(key) {
-							change = func() { a.moveTab(from, i); a.reveal = true }
+							change = func() { a.moveChatTab(from, i); a.reveal = true }
 							break
 						}
 					}
 				}
 				if button, down := tab.PressedButton(); down && button == 2 {
-					change = func() { a.closeTab(i) }
+					change = func() { a.closeChatTab(i) }
 				}
 				if tab.Focused() {
 					switch {
 					case tab.Shortcut(0, ui.KeyLeft):
-						focusIndex = (i + len(a.tabs) - 1) % len(a.tabs)
+						focusIndex = (pos + len(indices) - 1) % len(indices)
 					case tab.Shortcut(0, ui.KeyRight):
-						focusIndex = (i + 1) % len(a.tabs)
+						focusIndex = (pos + 1) % len(indices)
 					case tab.Shortcut(0, ui.KeyHome):
 						focusIndex = 0
 					case tab.Shortcut(0, ui.KeyEnd):
-						focusIndex = len(a.tabs) - 1
+						focusIndex = len(indices) - 1
 					}
 				}
 			}
 			if !a.reducedMotion {
 				tab.Transition(ui.ElementTransition{Colors: true, Duration: 120 * time.Millisecond})
 			}
-			if active {
-				tab.Background(glass)
-				if a.reveal {
-					tab.ScrollIntoView()
-					a.reveal = false
-				}
-			} else if tab.Hovered() {
-				tab.Background(wash)
+			tabStyle(tab, active, a.opts.Light)
+			if active && a.reveal {
+				tab.ScrollIntoView()
+				a.reveal = false
 			}
 			tab.Children(func() {
 				title := a.title(t.id)
@@ -322,19 +369,26 @@ func (a *app) tabStrip(c *ui.Context) {
 					}
 				}
 				width, _ := c.MeasureText(0, ui.Span{Text: title, Size: 12.5, Weight: 550})
-				tab.Width(60 + min(160, width+4)).Tooltip(title + "\n" + t.dir).Label(title)
+				extra := float32(0)
+				if t.group != nil {
+					extra = 10
+				}
+				tab.Width(60 + extra + min(160, width+4)).Tooltip(title + "\n" + t.dir).Label(title)
 				data := props{"key": t.key, "kind": t.kind, "ref": t.ref, "data": t.data, "title": title, "id": t.id, "active": active, "cwd": t.dir}
 				tab.ContextMenu(func(m *ui.Menu) {
-					if m.Item("Close tab").Icon(menuIcon("close")).Disabled(locked).Chosen() {
-						change = func() { a.closeTab(i) }
+					if t.group != nil && m.Item("Move chat to new tab").Disabled(locked).Chosen() {
+						change = func() { a.detachChat(i); a.activate(i) }
 					}
-					if m.Item("Close other tabs").Disabled(locked || len(a.tabs) == 1).Chosen() {
+					if m.Item("Close tab").Icon(menuIcon("close")).Disabled(locked || running).Chosen() {
+						change = func() { a.closeChatTab(i) }
+					}
+					if m.Item("Close other tabs").Disabled(locked || len(indices) == 1).Chosen() {
 						change = func() { a.closeAround(i, true, true) }
 					}
-					if m.Item("Close tabs to the left").Disabled(locked || i == 0).Chosen() {
+					if m.Item("Close tabs to the left").Disabled(locked || pos == 0).Chosen() {
 						change = func() { a.closeAround(i, true, false) }
 					}
-					if m.Item("Close tabs to the right").Disabled(locked || i == len(a.tabs)-1).Chosen() {
+					if m.Item("Close tabs to the right").Disabled(locked || pos == len(indices)-1).Chosen() {
 						change = func() { a.closeAround(i, false, true) }
 					}
 					a.pluginMenu(c, m, "tab", data)
@@ -345,7 +399,7 @@ func (a *app) tabStrip(c *ui.Context) {
 						if t.kind != "" {
 							glyph(c, icon)
 						} else {
-							a.badge(c, t.dir, 20)
+							a.tabBadge(c, t)
 						}
 						color := muted
 						if active || tab.Hovered() {
@@ -360,12 +414,16 @@ func (a *app) tabStrip(c *ui.Context) {
 					a.activate(i)
 				}
 				ui.Row(c).Size(20, 20).Center().Children(func() {
-					if tab.Hovered() {
-						if iconAction(c, "close", "Close tab", locked, 20, 12) {
-							change = func() { a.closeTab(i) }
+					if running {
+						if !active && len(t.permissions) > 0 {
+							glyph(c, "side-chat").Size(14, 14).TextColor(ink).Tooltip("Waiting for approval")
+						} else {
+							ui.Spinner(c).Size(12, 12).Label("Working")
 						}
-					} else if active && a.turn != nil {
-						ui.Spinner(c).Size(12, 12).Label("Working")
+					} else if tab.Hovered() {
+						if iconAction(c, "close", "Close tab", locked, 20, 12) {
+							change = func() { a.closeChatTab(i) }
+						}
 					}
 				})
 			})
@@ -376,7 +434,7 @@ func (a *app) tabStrip(c *ui.Context) {
 				ui.Text(c, a.title(pending.id)).FontSize(12).TextColor(ink).MaxLines(1).Ellipsis("…").MinWidth(0)
 			})
 		}
-		if action(c, "plus", "New tab  ⌘T", a.busy) {
+		if action(c, "plus", "New tab  ⌘T", locked) {
 			a.newTab()
 		}
 		ui.Row(c).Grow(1).FillHeight().DragWindow()
@@ -387,13 +445,13 @@ func (a *app) tabStrip(c *ui.Context) {
 	} else if focusIndex >= 0 {
 		targets[focusIndex].Focus().ScrollIntoView()
 		a.page, a.preferences = "", false
-		a.activate(focusIndex)
+		a.activate(indices[focusIndex])
 	}
 }
 
 func (a *app) sessionActions(c *ui.Context) {
 	if a.more && a.sid != "" {
-		if parent := a.parents[a.sid]; parent != "" && a.caps.Load && action(c, "prev", "Parent session", a.busy) {
+		if parent := a.parents[a.sid]; parent != "" && a.caps.Load && action(c, "prev", "Parent session", a.tabsLocked()) {
 			a.open(parent)
 		}
 		if a.caps.Fork && action(c, "branch", "Fork session", a.busy) {

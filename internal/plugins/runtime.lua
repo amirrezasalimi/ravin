@@ -11,6 +11,7 @@ local ui = v.ui
 local panels, views, defaults, actions = {}, {}, {}, {}
 local slots={header=true,sidebar=true,files=true,settings=true,chat=true,above=true,below=true}
 local context
+local pendingPanel
 local rows={}
 
 local function valid(name)
@@ -194,6 +195,53 @@ function v.action(name,value)
 end
 function v.isAction(value) return actionsCreated[value] end
 function v.toolContext() return context end
+
+-- Panel kinds are namespaced by package. Instances belong to the host chat,
+-- not to a Lua closure, so reloading a renderer keeps its open tabs.
+local panelViews={}
+function v.panelAPI(owner,allowed)
+  local prefix=owner..':'
+  local function send(op,id,side,index,tab)
+    assert(allowed,'panel.tabs permission required')
+    local action=v.action('panelTab',{op=op,id=id,side=side,index=index,tab=tab})
+    pendingPanel=action
+    return action
+  end
+  local function tab(kind,render)
+    assert(allowed,'panel.tabs permission required')
+    valid(kind)
+    assert(not panelViews[prefix..kind] and type(render)=='function','invalid or duplicate panel tab')
+    panelViews[prefix..kind]=render
+  end
+  local function panel(side)
+    local p=assert(v.toolContext().panel,'no active panel')
+    return {id=p.id,session=p.session,left=p.left,right=p.right,
+      open_tab=function(spec)
+        valid(spec.kind)
+        valid(spec.title)
+        local key=type(spec.data)=='table' and spec.data.key
+        return send('open',nil,spec.side or side,nil,{kind=prefix..spec.kind,title=spec.title,
+          icon=spec.icon,key=key and tostring(key) or spec.title,data=spec.data})
+      end,
+      activate=function(id) return send('activate',id) end,
+      close=function(id) return send('close',id) end,
+      move=function(id,to,index) return send('move',id,to,index) end,
+      home=function(to) return send('home',nil,to or side) end,
+      hide=function(to) return send('hide',nil,to or side) end}
+  end
+  return tab,panel
+end
+v.panelTab,v.currentPanel=v.panelAPI('local',true)
+v.component('pluginPanelTab',function(ctx)
+  local render=panelViews[ctx.kind]
+  if not render then return ui.text('Unavailable panel: '..ctx.title) end
+  return render({kind=ctx.kind:match('^[^:]+:(.*)$'),title=ctx.title,data=ctx.data,
+    id=ctx.id,side=ctx.side,session=ctx.session})
+end)
+for _,name in ipairs({'panelTab','panelHome','panelBody','panelBranch','panelChoice',
+  'panelActions','panelOpen','fileViewer','fileViewerHeader','gitCommit'}) do
+  v.component(name,function() return ui.native('body') end)
+end
 local inventory='[]'
 function v.setInventory(raw) inventory=raw end
 v.plugins={}
@@ -244,13 +292,24 @@ function v.queueSnapshot(raw)
 end
 
 -- Keep one snapshot and a bounded set of callbacks for this frame only.
-function v.frame(input)
+local focused_context
+function v.end_pane()
+  if focused_context then
+    context,focused_context=focused_context,nil
+    v.cwd=context.cwd
+  end
+end
+function v.frame(input, pane)
   local previous=context
   context=json.decode(input)
-  actions={}
-  rows={}
+  if pane then
+    focused_context=previous
+  else
+    actions={}
+    rows={}
+  end
   v.cwd=context.cwd
-  v.changed(previous,context)
+  if not pane then v.changed(previous,context) end
   local adapter=v.adapters[context.provider]
   if adapter and adapter.describe then adapter.describe(context) end
   local theme=v.palettes[context.theme]
@@ -316,6 +375,7 @@ function v.render(input)
   return json.encode(visit(root,0))
 end
 function v.click(input)
+  pendingPanel=nil
   local e=json.decode(input)
   local result
   if e.command then
@@ -323,6 +383,8 @@ function v.click(input)
     if command then result=v.runCommand(command) end
   elseif e.menu then result=v.runMenu(e.menu,e.context,e.draft)
   else result=assert(actions[e.action],'expired action')(e.value,e.draft) end
+  if pendingPanel and (result==nil or result==e.draft) then result=pendingPanel end
+  pendingPanel=nil
   if type(result)=='table' and result.action then return json.encode(result) end
   assert(result==nil or type(result)=='string','return draft text, an action or nil')
   return json.encode({action='draft',value=result or e.draft})

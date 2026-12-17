@@ -18,6 +18,10 @@ Returning to a chat tab or refocusing Ravin checks OpenCode’s latest message p
 
 Work across project tabs, read streaming Markdown, inspect tool calls, and open a terminal beside your chat. Extend the interface with Lua plugins or expose tools over MCP. Your agent manages sessions and conversation history.
 
+Open the right panel with **⇧⌘B**. Use **F** for the file viewer, **T** for Terminal, or pin a Lua command with **Add action**. Drag panel tabs across the chat to move them between splits. See the [panel plugin example](examples/panel-notes).
+
+Drag a sidebar chat onto any edge of a conversation to group up to six chats in one tab. Hover at the top of a pane to move it. [File viewer](docs/guide.md#side-panels) supports direct editing, Markdown preview and mixed-direction paragraphs.
+
 > [!NOTE]
 > **Lua plugins and scripting are highly experimental.** The [plugin API](docs/plugins.md) may change between releases, so your scripts may need updates.
 

@@ -32,7 +32,7 @@ func isSessionLink(raw string) bool {
 }
 
 func (a *app) followSessionLink() {
-	if a.sessionLink == "" || a.busy || a.h == nil || a.loading != nil {
+	if a.sessionLink == "" || a.tabsLocked() || a.h == nil || a.loading != nil {
 		return
 	}
 	prefix := "ravin://session/" + url.PathEscape(a.key) + "/"
@@ -113,7 +113,7 @@ func (a *app) selectRow(id string, mods ui.Modifiers, items []sessionItem) {
 	}
 	a.anchor = id
 	a.marked = nil
-	if !a.busy && (a.caps.Load || a.caps.Resume && acp.Providers[a.key].History != nil) {
+	if !a.tabsLocked() && (a.findTab(id) >= 0 || a.caps.Load || a.caps.Resume && acp.Providers[a.key].History != nil) {
 		a.page = ""
 		a.open(id)
 	}
@@ -495,9 +495,9 @@ func (a *app) sessionCard(c *ui.Context, title, row ui.Element, r acp.Session) {
 					}
 					line("clock-circle", age)
 				}
-				if a.sid == r.SessionID && a.asking {
+				if a.turn != nil && a.turn.id == r.SessionID {
 					state := "Working"
-					if len(a.permissions) > 0 {
+					if a.awaitingApproval() {
 						state = "Waiting for approval"
 					}
 					line("side-chat", state)

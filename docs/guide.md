@@ -6,6 +6,8 @@ Ravin connects to coding agents through the Agent Client Protocol (ACP). OpenCod
 
 Drag a tab onto another to reorder it. Middle-click to close a tab, or right-click to close that tab, the others, or all tabs on either side. Closing the last tab opens a new chat. With a tab focused, use Left and Right to switch tabs or Home and End to jump to the first or last tab.
 
+While a prompt runs, you can switch sessions, draft a new chat, reorder tabs, and close other tabs. The working tab stays open, including during bulk closes. Return to it to answer requests or stop the prompt. Ravin runs one prompt at a time.
+
 ## Updates
 
 Open **Settings → About & updates** to copy version and platform details, check for a stable release, review update progress, or restart after installation. You can also open the release notes and project repository here.
@@ -37,7 +39,17 @@ Ravin restores the active tab, tab order, project directories, sidebar filter, p
 
 Persian and Arabic text in chat, Markdown and the composer uses the bundled [Vazir v30.1.0](https://github.com/rastikerdar/vazirmatn/tree/v30.1.0) Without Latin fonts ([SIL Open Font License](../internal/desktop/fonts/OFL.txt)).
 
-Use **⌘B** to toggle the sidebar, **⇧⌘B** for files, **⌘K** to search, and **⌘T** / **⌘W** to open or close a tab. The title bar's **…** reveals session actions. Enter submits and Shift+Enter inserts a line break.
+Use **⌘B** to toggle the sidebar, **⇧⌘B** for the panel launcher, **⌘K** to search, and **⌘T** / **⌘W** to open or close a tab. The title bar's **…** reveals session actions. Enter submits and Shift+Enter inserts a line break.
+
+### Side panels
+
+The rightmost split button opens the launcher, even if Terminal was the last tab. **+** returns to the launcher without closing tabs. With the launcher focused, use **B** for an external browser link, **F** for File viewer, **T** for Terminal, **S** for a new chat in a split, **K** for Fork chat when supported, **C** for tracked changes, and **H** for Git history. **Add action** pins a plugin command for the project.
+
+Drag a sidebar chat onto a conversation edge to split left, right, above or below. Up to six chats share a tab. Each uses the normal conversation and composer; click a pane to focus it. Hover near the top of a chat and drag its handle to another pane, another tab, or empty space on the tab strip. The workspace remembers the split sizes and layout. The provider keeps the messages.
+
+Drag a panel tab onto another to reorder, or onto either half of the conversation to move it there. Hover to reveal close and move controls. Middle-click closes a tab. Panels belong to each chat and stay in memory while it is open.
+
+File viewer opens project folders, images, Markdown and source files. Type directly in source and press **⌘S** or click **Save**. Use **⌘F** to find text, **⌥Z** to wrap lines, and **… → Add to chat** to attach the file or selected lines. Switch Markdown views with the eye or **Preview / Source**. Text and Markdown paragraphs automatically follow their own writing direction. Reload checks before discarding changes. Text files are limited to 4 MiB.
 
 Hover a reply to see `tok/s` beside the timestamp. The bundled token-speed plugin prefers generation stats, then whole-turn usage. `~` marks an estimate from reply size (four bytes per token) when counts are unavailable. Reopened replies need provider timing data.
 
@@ -135,4 +147,4 @@ For a packaged example, choose **Settings → Plugins → Install…**, select `
 - `ravin.panel(slot, render)` adds a native panel, and `ravin.page(name, render)` adds a sidebar destination. See the [plugin reference](plugins.md) and [Studio example](../examples/studio.lua).
 - `ravin.override(name, render)` wraps or replaces a built-in Lua component. Bundled modules are embedded at build time; installed UI overrides hot reload. The JSON bridge uses [rxi/json.lua](../internal/plugins/json.lua) v0.1.2 (MIT).
 
-This is a Ravin API, not a Zeron Luau compatibility layer. Permissions and transport remain native host responsibilities.
+The [panel SDK subset](plugins.md#panel-tabs) accepts LuaJIT-compatible code. Permissions and transport remain native host responsibilities.

@@ -1,6 +1,6 @@
 # Ravin vs. Zeron: scripting and plugin APIs
 
-Both clients let plugins change the desktop UI, work with chat drafts, and publish tools to agents. **Zeron plugins don’t run directly in Ravin.** Zeron uses Luau and selectors to target UI nodes. Ravin uses LuaJIT and named components to build native MyGo views.
+Both clients let plugins change the desktop UI, work with chat drafts, and publish tools to agents. Ravin now imports a [subset of Zeron panel plugins](../plugins.md#panel-tabs) written in LuaJIT-compatible syntax. Zeron uses Luau and selectors to target UI nodes. Ravin uses LuaJIT and named components to build native MyGo views.
 
 For a port, start with the UI and callbacks. Check the host features separately: Zeron can run services without a window and across devices, while Ravin exposes the active desktop, its ACP session, and its message queue.
 

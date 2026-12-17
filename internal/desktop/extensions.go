@@ -152,7 +152,7 @@ func (a *app) pluginMenu(c *ui.Context, m *ui.Menu, kind string, data props) {
 }
 
 func (a *app) moveTab(from, to int) {
-	if a.busy || from == to || to < 0 || to >= len(a.tabs) {
+	if a.tabsLocked() || from == to || to < 0 || to >= len(a.tabs) {
 		return
 	}
 	active := a.tabs[a.current].key
@@ -173,6 +173,9 @@ func (a *app) moveTab(from, to int) {
 }
 
 func (a *app) extensionAction(name string, raw json.RawMessage) error {
+	if name == "panelTab" {
+		return a.panelAction(raw)
+	}
 	if name == "dock" {
 		var d struct{ Name, Side string }
 		if err := json.Unmarshal(raw, &d); err != nil {
@@ -268,7 +271,7 @@ func (a *app) extensionAction(name string, raw json.RawMessage) error {
 		}
 		return nil
 	}
-	if a.busy && !(name == "send" && a.asking && a.queueMode() != "Off") || a.loading != nil {
+	if a.tabsLocked() || a.loading != nil || name == "send" && a.busy && !(a.asking && a.queueMode() != "Off") {
 		return fmt.Errorf("workspace busy")
 	}
 	switch name {
@@ -303,6 +306,9 @@ func (a *app) extensionAction(name string, raw json.RawMessage) error {
 		a.page, a.preferences = "", false
 		a.activate(i)
 	case "closeTab":
+		if a.running(i) {
+			return fmt.Errorf("stop the running prompt before closing its tab")
+		}
 		a.closeTab(i)
 	case "moveTab":
 		a.moveTab(i, v.Index)
@@ -460,42 +466,25 @@ func (a *app) commandPalette(c *ui.Context) {
 }
 
 func (a *app) showDock(name, side string) error {
-	if name != "" {
-		found := false
-		for _, d := range a.lua.Docks {
-			if d.Name == name {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return fmt.Errorf("unknown dock %q", name)
-		}
-	}
 	if side == "" {
 		side = "right"
-		if name != "" && (a.opts.LeftDock == name || a.opts.Dock != "" && a.opts.Dock != name && a.opts.LeftDock == "") {
-			side = "left"
-		}
 	}
-	dest, other := &a.opts.Dock, &a.opts.LeftDock
-	if side == "left" {
-		dest, other = other, dest
-	} else if side != "right" {
+	if side != "left" && side != "right" {
 		return fmt.Errorf("invalid dock side")
 	}
-	if name != "" && *other == name {
-		*other = *dest
+	if name == "" {
+		p := a.panelSet().side(side)
+		p.visible = false
+		a.panelChanged(side)
+		return nil
 	}
-	*dest = name
-	a.focusTerminal = name == terminalDock
-	if a.opts.LeftDock != terminalDock && a.opts.Dock != terminalDock {
-		a.terminalFocused = false
+	for _, d := range a.lua.Docks {
+		if d.Name == name {
+			a.openPanel(side, &panelTab{Kind: "dock", Key: name, Title: d.Title, Icon: d.Icon})
+			return nil
+		}
 	}
-	a.preferences = false
-	a.focusPrompt = name == ""
-	a.notify("panel.changed", props{"side": side, "name": name, "left": a.opts.LeftDock, "right": a.opts.Dock})
-	return nil
+	return fmt.Errorf("unknown dock %q", name)
 }
 
 func (a *app) docked(c *ui.Context, center func(), width float32) (func(), float32) {
@@ -504,67 +493,51 @@ func (a *app) docked(c *ui.Context, center func(), width float32) (func(), float
 		return center, minimum
 	}
 	for _, side := range []string{"right", "left"} {
-		id, size, other := a.opts.Dock, &a.opts.DockWidth, "left"
+		size := &a.opts.DockWidth
 		if side == "left" {
-			id, size, other = a.opts.LeftDock, &a.opts.LeftDockWidth, "right"
+			size = &a.opts.LeftDockWidth
 		}
-		if id == "" {
+		p := a.panelSet().side(side)
+		if !p.visible {
 			continue
 		}
-		for _, dock := range a.lua.Docks {
-			if dock.Name != id {
-				continue
-			}
-			initial, limit := float32(260), float32(460)
-			if id == terminalDock {
-				initial, limit = 410, 1000
-			}
-			if *size < 190 {
-				*size = initial
-			}
-			inner, innerMin := center, minimum
-			panel := func() {
-				ui.Column(c.Key("dock:" + id)).Fill().MinWidth(0).Clip().Background(frost).Padding(10).Radius(12).Gap(8).Children(func() {
-					ui.Row(c.Key("header")).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-						glyph(c, dock.Icon)
-						a.component(c, "pluginDockHeader", props{"name": id, "side": side, "title": dock.Title}, parts{
-							"title": func(widget) { fadingTitle(c, dock.Title, ink) },
-						})
-						if action(c.Key("move"), "split-columns", "Move panel "+other, false) {
-							_ = a.showDock(id, other)
-							c.After(0)
-						}
-						if action(c.Key("close"), "close", "Close panel", false) {
-							_ = a.showDock("", side)
-							c.After(0)
-						}
-					})
-					var native parts
-					if id == terminalDock {
-						native = parts{"terminal": func(w widget) { a.terminalView(c, w.Text) }}
-					}
-					a.component(c, "pluginDock", props{"name": id, "side": side}, native)
-				})
-			}
-			if width < minimum+194 {
-				center = func() {
-					inner()
-					overlay := ui.Column(c.Key("overlay:"+id)).Absolute().Top(4).Bottom(4).Width(min(*size, width-16)).ZIndex(80).Background(popoverBG).Radius(12).Border(1, edge)
-					if side == "left" {
-						overlay.Left(4)
-					} else {
-						overlay.Right(4)
-					}
-					overlay.Children(panel)
-				}
-				continue
-			}
-			minimum += 194
+		if p.width < 190 {
+			p.width = *size
+		}
+		size = &p.width
+		id := "panels:" + side
+		initial, limit := float32(360), width
+		if *size < 190 {
+			*size = initial
+		}
+		inner, innerMin := center, minimum
+		panel := func() {
+			a.drawPanel(c, side, p)
+		}
+		if width < minimum+194 {
 			center = func() {
+				inner()
+				overlay := ui.Column(c.Key("overlay:"+id)).Absolute().Top(4).Bottom(4).Width(min(*size, width-16)).ZIndex(80).Background(popoverBG).Radius(12).Border(1, edge)
 				if side == "left" {
-					ui.Split(c.Key("split:"+id), size, panel, inner).SplitReset(initial).SplitGap(4).SplitLimits(ui.SplitLimits{FirstMin: 190, FirstMax: limit, SecondMin: innerMin}).Fill()
+					overlay.Left(4)
 				} else {
-					ui.Split(c.Key("split:"+id), size, inner, panel).SplitSecond().SplitReset(initial).SplitGap(4).SplitLimits(ui.SplitLimits{FirstMin: innerMin, SecondMin: 190, SecondMax: limit}).Fill()
+					overlay.Right(4)
+				}
+				overlay.Children(panel)
+			}
+			continue
+		}
+		minimum += 194
+		center = func() {
+			if side == "left" {
+				if ui.Split(c.Key("split:"+id), size, panel, inner).SplitReset(initial).SplitGap(4).SplitLimits(ui.SplitLimits{FirstMin: 190, FirstMax: limit, SecondMin: innerMin}).Fill().Changed() {
+					a.opts.LeftDockWidth = *size
+					a.workspaceDirty = true
+				}
+			} else {
+				if ui.Split(c.Key("split:"+id), size, inner, panel).SplitSecond().SplitReset(initial).SplitGap(4).SplitLimits(ui.SplitLimits{FirstMin: innerMin, SecondMin: 190, SecondMax: limit}).Fill().Changed() {
+					a.opts.DockWidth = *size
+					a.workspaceDirty = true
 				}
 			}
 		}

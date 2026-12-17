@@ -5,6 +5,7 @@ package desktop
 import (
 	"charm.land/cvt"
 	"context"
+	"encoding/json"
 	"fmt"
 	"image/png"
 	"os"
@@ -45,6 +46,80 @@ func Run() {
 	a.commands = map[string][]acp.Command{"1": {{Name: "compact", Description: "Compact the session"}, {Name: "review", Description: "Review the changes"}, {Name: "explain", Description: "Explain the selected code"}, {Name: "init", Description: "Initialize project instructions"}, {Name: "summary", Description: "Summarize this conversation"}, {Name: "translate", Description: "ترجمه متن"}}}
 	a.initWorkspace()
 	a.caps.Load, a.caps.Fork = true, true
+	if mode := os.Getenv("RAVIN_PREVIEW_PANEL"); mode != "" {
+		a.device = "Jarvis’s MacBook Air"
+		a.sessions[2].Cwd = a.cwd
+		a.installList(a.sessions)
+		a.windowControls = trafficLights(nil)
+		doc := &panelDocument{preview: mode == "markdown"}
+		doc.setCode("GAME_DESIGN.md", "# Design notes\n\nExplore the valley and record the constellations.\n\n- Map the paths\n- Collect stars\n")
+		a.openPanel("right", &panelTab{Kind: "files", Key: a.cwd + "/GAME_DESIGN.md", Title: "GAME_DESIGN.md", Icon: "file-markdown", view: doc})
+		switch mode {
+		case "links":
+			a.cwd, _ = os.Getwd()
+			a.tabs[0].dir = a.cwd
+			a.messages = []acp.Event{{Role: "You", Text: "Read docs/guide.md:20"}, {Role: "Agent", Text: "See main.go:12 and `internal/desktop/app.go` or [readme](README.md#L10).\n\n```go\n// docs/guide.md\n```"}}
+			updates := make(chan func(), 10)
+			a.update = func(f func()) { updates <- f }
+			w := ui.NewTester(a.view, 1240, 832)
+			fmt.Println(w.Texts())
+			for _, label := range []string{"main.go:12", "internal/desktop/app.go", "readme", "docs/guide.md:20"} {
+				r, ok := w.Find(label)
+				fmt.Println("link", label, r, ok)
+				if ok {
+					w.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+				}
+				p := a.panelSet().right.active
+				if p != nil {
+					fmt.Println("active", p.Key, p.line)
+				}
+			}
+			a.draft = "first draft"
+			a.newTab()
+			a.draft = "second draft"
+			a.snapshotWorkspace()
+			b, _ := json.Marshal(a.saved)
+			fmt.Println(string(b))
+			var conn connection
+			conn.key = a.key
+			a.restoreWorkspace(&conn)
+			fmt.Println("restored", conn.draft, conn.tabs[0].draft, conn.tabs[0].panels.right.active)
+			a.activate(0)
+		case "rtl", "rtl-preview":
+			doc.preview = mode == "rtl-preview"
+			doc.setCode("GAME_DESIGN.md", "# Design notes\n\nاین یک بخش فارسی است.\n\nExplore the valley.\n\n## بخش بعدی\n\nمرحبا بالعالم!\n\n```go\nfmt.Println(\"سلام\")\n```\n")
+		case "splits":
+			a.panelSet().right.visible = false
+			a.openSide("right", "3")
+			a.messages = []acp.Event{{Role: "You", Text: "Review the current changes."}, {Role: "Agent", Text: "The game design notes now cover paths and collectibles."}}
+			a.openSide("bottom", "")
+		case "home":
+			a.panelSet().right.active = nil
+		case "plugin":
+			if _, err = s.Run(`local z=require("./zeron")("notes")
+				z.tab("notes",function(t) return ui.column{ui.text{t.title},ui.text{t.data.body}} end)
+				ravin.command("preview",function() z.need("panel").open_tab{kind="notes",title="Notes",data={key="doc",body="Review the design"}} end)`, "preview", ""); err != nil {
+				panic(err)
+			}
+			if _, err = a.frame(s, 1200); err != nil {
+				panic(err)
+			}
+			a.runExtension(nil, props{"command": "preview"})
+		}
+		img := ui.Render(a.view, 1240, 832, 1)
+		if a.scriptError != "" {
+			panic(a.scriptError)
+		}
+		f, err := os.Create("build/panel-" + mode + ".png")
+		if err != nil {
+			panic(err)
+		}
+		defer f.Close()
+		if err = png.Encode(f, img); err != nil {
+			panic(err)
+		}
+		return
+	}
 	if os.Getenv("RAVIN_PREVIEW_README") == "1" {
 		a.readmePreview()
 		return

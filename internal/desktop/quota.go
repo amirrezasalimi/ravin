@@ -83,9 +83,13 @@ func (a *app) quotaRing(c *ui.Context) {
 	q := a.quota
 	if q == nil || q.key != a.key || q.model != model || q.dir != a.cwd {
 		q = &quotaState{key: a.key, model: model, dir: a.cwd}
-		a.quota = q
+		// A passive split can have a different project or model. Drawing its
+		// ring must not replace the focused chat's pending request or editor.
+		if !a.passiveChat {
+			a.quota = q
+		}
 	}
-	if model != "" && q.edit == "" && !q.loading && time.Since(q.updated) > time.Minute && a.focused && !a.busy {
+	if !a.passiveChat && model != "" && q.edit == "" && !q.loading && time.Since(q.updated) > time.Minute && a.focused && !a.busy {
 		a.loadQuota(q, nil)
 	}
 	left := 100.0
@@ -105,7 +109,7 @@ func (a *app) quotaRing(c *ui.Context) {
 		}
 	}
 	anchor := ui.Row(c.Key("ring")).Size(24, 24).Center().Radius(8).Focusable().Cursor(ui.CursorPointer).Label("Provider quota").Tooltip(tip)
-	if anchor.Hovered() || q.open {
+	if anchor.Hovered() || (!a.passiveChat && q.open) {
 		anchor.Background(wash)
 	}
 	shown := float32(left / 100)
@@ -117,6 +121,9 @@ func (a *app) quotaRing(c *ui.Context) {
 		anchor.Children(func() { ui.Text(c, "·").FontSize(13).TextColor(muted) })
 	} else if left == 0 {
 		anchor.Children(func() { ui.Text(c, "!").FontSize(10).TextColor(danger) })
+	}
+	if a.passiveChat {
+		return
 	}
 	if anchor.Clicked() {
 		q.open = !q.open

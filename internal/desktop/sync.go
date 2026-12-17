@@ -35,7 +35,7 @@ func (a *app) scheduleLatest() {
 		return
 	}
 	t := &a.tabs[a.current]
-	if a.sid == "" || t.kind != "" || t.cold || a.h == nil ||
+	if a.sid == "" || t.kind != "" || t.cold || a.running(a.current) || a.h == nil ||
 		acp.Providers[a.key].History == nil || t.pages != nil && !t.pages.loaded {
 		return // Cold tabs already fetch the newest page.
 	}

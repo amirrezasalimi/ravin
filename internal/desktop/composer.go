@@ -104,8 +104,12 @@ func (a *app) composer(c *ui.Context) {
 					})
 				},
 				"prompt": func(widget) {
-					input = ui.TextArea(c.Key(a.tabs[a.current].key), &a.draft).Label("Prompt").Placeholder(a.lua.Placeholder).PlaceholderColor(faint).Grow(1).MinWidth(0).MinHeight(30).Lines(1, 6).Padding(6, 0).FontSize(14).FixedLineHeight(19).TextColor(ink).Background(clear).Border(0, clear).FocusRing(false)
-					if a.tabs[a.current].editing == nil {
+					draft := &a.draft
+					if a.passiveChat {
+						draft = &tab.draft
+					}
+					input = ui.TextArea(c.Key(a.tabs[a.current].key), draft).Label("Prompt").Placeholder(a.lua.Placeholder).PlaceholderColor(faint).Grow(1).MinWidth(0).MinHeight(30).Lines(1, 6).Padding(6, 0).FontSize(14).FixedLineHeight(19).TextColor(ink).Background(clear).Border(0, clear).FocusRing(false).ReadOnly(a.passiveChat)
+					if !a.passiveChat && a.tabs[a.current].editing == nil {
 						input.AutoFocus()
 						if a.focusPrompt || tab.restoreCaret {
 							input.Focus()
@@ -158,9 +162,11 @@ func (a *app) composer(c *ui.Context) {
 				"send": func(widget) {
 					label := "Send message"
 					editing := a.presentation.Queue.Editing
-					queueing := a.turn != nil && a.queueMode() != "Off" && a.hasPrompt()
+					queueing := a.running(a.current) && a.queueMode() != "Off" && a.hasPrompt()
 					stop := a.asking && !queueing && !editing
-					if editing {
+					if a.turn != nil && !a.running(a.current) {
+						label = "Waiting for " + a.title(a.turn.id) + " to finish"
+					} else if editing {
 						label = "Save to queue"
 					} else if queueing {
 						label = a.queueMode() + " message"
@@ -443,14 +449,14 @@ func (a *app) commandList(c *ui.Context, anchor, input ui.Element, m *commandMen
 
 func (a *app) stop() {
 	turn := a.turn
-	if turn == nil || turn.pending || turn.stopped {
+	if !a.running(a.current) || turn.pending || turn.stopped {
 		return
 	}
 	turn.pending, turn.stopped = true, true
 	conn, id := a.connection, a.sid
 	go func() {
 		err := conn.h.Cancel(id)
-		a.update(func() {
+		a.updateTurn(turn, func() {
 			turn.pending = false
 			if err != nil {
 				a.problem = err.Error()

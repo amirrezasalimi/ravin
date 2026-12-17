@@ -37,8 +37,9 @@ type preferences struct {
 
 type savedPreferences struct {
 	preferences
-	Favorites map[string]bool `json:"modelFavorites,omitempty"`
-	Workspace savedWorkspace  `json:"workspace"`
+	PanelActions map[string][]string `json:"panelActions,omitempty"`
+	Favorites    map[string]bool     `json:"modelFavorites,omitempty"`
+	Workspace    savedWorkspace      `json:"workspace"`
 }
 
 func (a *app) setup(dir string) {
@@ -55,6 +56,7 @@ func (a *app) setup(dir string) {
 		if json.Unmarshal(b, &saved) == nil {
 			a.opts, a.favorites = saved.preferences, saved.Favorites
 			a.saved = saved.Workspace
+			a.panelActions = saved.PanelActions
 		}
 	}
 	a.opts.Opacity = max(10, min(100, a.opts.Opacity))
@@ -85,7 +87,7 @@ func (a *app) savePrefs() {
 	if a.h != nil && len(a.tabs) > 0 {
 		a.snapshotWorkspace()
 	}
-	b, _ := json.MarshalIndent(savedPreferences{a.opts, a.favorites, a.saved}, "", "  ")
+	b, _ := json.MarshalIndent(savedPreferences{preferences: a.opts, PanelActions: a.panelActions, Favorites: a.favorites, Workspace: a.saved}, "", "  ")
 	if err := writePreferences(a.configDir, b); err != nil {
 		a.problem = err.Error()
 		return
@@ -115,6 +117,12 @@ func (a *app) trackLayout(c *ui.Context) {
 		return
 	}
 	a.opts.HideSidebar, a.opts.ShowFiles = a.hidden, a.files
+	t := &a.tabs[a.current]
+	if a.lastDraft != a.draft || !slices.Equal(a.lastChips, t.chips) || !slices.Equal(a.lastAttachments, t.files.active) {
+		a.lastDraft, a.lastChips, a.lastAttachments = a.draft, slices.Clone(t.chips), slices.Clone(t.files.active)
+		a.workspaceDirty = true
+		a.saveAt = c.Now().Add(350 * time.Millisecond)
+	}
 	if a.workspaceDirty && a.saveAt.IsZero() {
 		a.saveAt = c.Now().Add(150 * time.Millisecond)
 	}
@@ -257,7 +265,7 @@ func (a *app) nativeSection(c *ui.Context) {
 		if a.proposal != nil {
 			a.proposalView(c.Key("proposal:"+a.proposal.ID), a.proposal)
 		}
-		setting(c, "Local packages", "Choose a directory containing plugin.json and main.lua.", func() {
+		setting(c, "Local packages", "Choose a Ravin package or a LuaJIT-compatible Zeron panel plugin.", func() {
 			if chip(c.Key("install"), "Install…").Clicked() {
 				a.managePackage("", false)
 			}

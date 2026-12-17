@@ -69,7 +69,11 @@ func (a *app) frame(s *plugins.Runtime, width float32) (presentation, error) {
 	if err != nil {
 		return presentation{}, err
 	}
-	raw, err := s.Run(`return ravin.frame(...)`, "frame", string(input))
+	call := `return ravin.frame(...)`
+	if a.passiveChat {
+		call = `return ravin.frame(..., true)`
+	}
+	raw, err := s.Run(call, "frame", string(input))
 	if err != nil {
 		return presentation{}, err
 	}
@@ -113,7 +117,7 @@ func (a *app) snapshot(s *plugins.Runtime, width float32) ([]byte, error) {
 	}
 	return json.Marshal(props{
 		"colors": props{"ink": palette.Text, "muted": palette.Muted, "faint": palette.Faint, "canvas": palette.Background, "card": palette.Card, "window": palette.Shell, "frost": palette.Shell, "glass": palette.Raised, "danger": palette.Danger, "warning": palette.Warning, "accent": palette.Accent, "popover": palette.Card},
-		"docks":  props{"left": a.opts.LeftDock, "right": a.opts.Dock}, "chips": tabs[a.current]["chips"], "selection": tabs[a.current]["selection"],
+		"panel":  a.panelContext(), "docks": props{"left": a.opts.LeftDock, "right": a.opts.Dock}, "chips": tabs[a.current]["chips"], "selection": tabs[a.current]["selection"],
 		"tabs": tabs, "tab": a.tabs[a.current].key, "height": a.windowHeight, "focused": a.focused, "reducedMotion": a.reducedMotion, "dock": a.opts.Dock,
 		"cwd": a.cwd, "provider": a.key, "agent": a.name, "session": a.sid, "draft": a.draft,
 		"busy": a.busy, "asking": a.asking, "connected": a.h != nil, "section": a.section,
@@ -523,7 +527,7 @@ func (a *app) applyAction(result string) error {
 			return a.queueEvent(cmd)
 		}
 		return fmt.Errorf("unknown queue action %q", cmd.Op)
-	case "openTab", "activateTab", "closeTab", "moveTab", "compose", "send", "cancel", "command", "dock", "notice":
+	case "panelTab", "openTab", "activateTab", "closeTab", "moveTab", "compose", "send", "cancel", "command", "dock", "notice":
 		return a.extensionAction(e.Action, e.Value)
 	case "draft":
 		var text string
@@ -616,7 +620,7 @@ func (a *app) applyAction(result string) error {
 		}
 		return a.configureChoice(choice.ID, choice.Value)
 	case "newChat":
-		if !a.busy {
+		if !a.tabsLocked() {
 			a.preferences = false
 			a.page = ""
 			a.newTab()

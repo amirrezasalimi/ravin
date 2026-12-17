@@ -97,7 +97,7 @@ func (a *app) connect(key string) {
 			next.h, next.caps = h, caps
 			a.connections[key] = next
 			if a.connection != next {
-				if a.h == nil {
+				if a.h == nil && a.draft != "" {
 					next.draft = a.draft
 				}
 				a.connection = next

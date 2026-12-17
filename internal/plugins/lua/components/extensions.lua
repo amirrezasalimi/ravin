@@ -333,6 +333,7 @@ v.install(function(json,slots,panels,views,pipelines)
     api.turn={running=v.turn.running}
     local grants={}
     for _,key in ipairs(manifest.Granted or {}) do grants[key]=true end
+    api.panelTab,api.currentPanel=v.panelAPI(owner,grants['panel.tabs'])
     function api.tools()
       local list={}
       for _,t in ipairs(tools) do
@@ -444,6 +445,7 @@ v.install(function(json,slots,panels,views,pipelines)
       next=next,pcall=pcall,select=select,tonumber=tonumber,tostring=tostring,
       type=type,unpack=unpack,xpcall=xpcall}
     env.veyr=env.ravin
+    env.zeron,env.ui,env.require=v.compatPanel(env.ravin,manifest.ID,manifest.Granted)
     for name,lib in pairs({math=math,string=string,table=table}) do
       env[name]={}
       for k,fn in pairs(lib) do env[name][k]=fn end
@@ -469,7 +471,7 @@ v.install(function(json,slots,panels,views,pipelines)
     for _,key in ipairs({'draft','page','section','preferences','files','theme','light','width','height','busy','asking','tab','session','cwd','focused','dock','reducedMotion'}) do
       if old[key]~=new[key] then v.emit('change:'..key,{value=new[key],old=old[key],session=new.session,tab=new.tab}) end
     end
-    for _,key in ipairs({'options','usage','selectors','tabs','docks','selection','chips'}) do
+    for _,key in ipairs({'options','usage','selectors','tabs','docks','panel','selection','chips'}) do
       if (v.hooks['change:'..key] or pipelines['change:'..key]) and json.encode(old[key])~=json.encode(new[key]) then
         v.emit('change:'..key,{value=new[key],old=old[key]})
       end
