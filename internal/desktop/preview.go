@@ -9,6 +9,7 @@ import (
 	"image/png"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -44,6 +45,10 @@ func Run() {
 	a.commands = map[string][]acp.Command{"1": {{Name: "compact", Description: "Compact the session"}, {Name: "review", Description: "Review the changes"}, {Name: "explain", Description: "Explain the selected code"}, {Name: "init", Description: "Initialize project instructions"}, {Name: "summary", Description: "Summarize this conversation"}, {Name: "translate", Description: "ترجمه متن"}}}
 	a.initWorkspace()
 	a.caps.Load, a.caps.Fork = true, true
+	if os.Getenv("RAVIN_PREVIEW_README") == "1" {
+		a.readmePreview()
+		return
+	}
 	a.editor = acp.Providers[a.key].Edit(context.Background(), a.cwd)
 	strip := ui.Render(func(c *ui.Context) {
 		a.presentation, err = a.frame(a.lua, 640)
@@ -275,5 +280,59 @@ func Run() {
 		}
 		f.Close()
 		fmt.Println(name, img.Bounds())
+	}
+}
+
+func (a *app) readmePreview() {
+	a.cwd, a.ref = "/workspace/atlas", "main"
+	a.tabs[0].dir = a.cwd
+	a.tabs[0].usage = acp.Usage{Used: 32800, Size: 128000, Reported: true}
+	a.pinned["1"], a.pinned["2"] = true, true
+	rows := []struct {
+		project, title string
+		minutes        int
+	}{
+		{"atlas", "Map search", 2},
+		{"relay", "Webhook retries", 14},
+		{"orbit", "Usage dashboard", 42},
+		{"atlas", "Offline tiles", 87},
+		{"atlas", "Route planner", 160},
+		{"prism", "Color tokens", 240},
+		{"relay", "Rate limits", 390},
+		{"orbit", "Export as CSV", 510},
+		{"prism", "Dark mode", 670},
+		{"atlas", "Elevation profile", 840},
+		{"relay", "API changelog", 1320},
+	}
+	var sessions []acp.Session
+	for i, row := range rows {
+		stamp := time.Now().Add(-time.Duration(row.minutes) * time.Minute)
+		id, dir := fmt.Sprint(i+1), "/workspace/"+row.project
+		sessions = append(sessions, acp.Session{SessionID: id, Title: row.title, Cwd: dir, UpdatedAt: stamp.Format(time.RFC3339)})
+		if i == 1 || i == 2 {
+			a.tabs = append(a.tabs, chatTab{key: i, dir: dir, id: id})
+		}
+	}
+	a.installList(sessions)
+	a.settings["1"][1].Options = []acp.Choice{{Name: "Build", Value: "Build"}, {Name: "Plan", Value: "Plan"}}
+	a.messages = []acp.Event{
+		{Role: "You", Text: "Map search feels slow when I type. Can you find the bottleneck and fix it?"},
+		{Role: "Tool", Text: "Read search.ts", Tool: &acp.Tool{Kind: "read", Status: "completed"}},
+		{Role: "Tool", Text: "Update map search", Tool: &acp.Tool{Kind: "edit", Status: "completed"}},
+		{Role: "Tool", Text: "Run search tests", Tool: &acp.Tool{Kind: "execute", Input: "bun test search", Status: "completed"}},
+		{Role: "Agent", Text: "The map sent a request on **every keystroke**. Older responses could overwrite newer results.\n\nI updated `search.ts` to cancel the previous request immediately and wait **200 ms** after you stop typing before starting the next one.\n\n```ts\nfunction onSearch(query: string) {\n  controller?.abort()\n  clearTimeout(timer)\n  if (!query.trim()) return clearMarkers()\n\n  timer = setTimeout(() => searchPlaces(query), 200)\n}\n```\n\n**All 12 tests passed**, including rapid typing and clearing the search field."},
+	}
+	a.windowControls = trafficLights(nil)
+	img := ui.Render(a.view, 1120, 706, 2)
+	if a.scriptError != "" {
+		panic(a.scriptError)
+	}
+	f, err := os.Create("build/readme.png")
+	if err != nil {
+		panic(err)
+	}
+	defer f.Close()
+	if err := png.Encode(f, img); err != nil {
+		panic(err)
 	}
 }

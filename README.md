@@ -6,6 +6,8 @@
 
 Ravin is a native desktop client for coding agents built around the [Agent Client Protocol (ACP)](https://agentclientprotocol.com/). [OpenCode](https://opencode.ai) is the first supported agent.
 
+![Ravin in the Zeron dark theme with three project tabs, pinned chats, and an example TypeScript fix for map search](docs/ravin.webp)
+
 Use `/compact` in an idle OpenCode chat to summarize context while keeping the transcript visible. Expand **Context compacted** to read OpenCode’s summary when available. Choose **Compact model** in the model picker to set OpenCode’s global summary model.
 
 When the agent [asks questions](docs/guide.md#agent-questions), answer one step at a time in the composer. The [Lua layouts](internal/plugins/lua/components/questions.lua) can be overridden by plugins.
