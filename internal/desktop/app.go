@@ -29,6 +29,8 @@ type app struct {
 	windowWidth                    float32
 	pictures                       map[string]*ui.Bitmap
 	lightbox                       string
+	previewFile                    *draftFile
+	previewImage                   *ui.Bitmap
 	presentation                   presentation
 	favorites                      map[string]bool
 	starredOnly                    bool
@@ -291,7 +293,11 @@ func (a *app) send() {
 	if a.tabs[a.current].kind != "" || a.disconnected() {
 		return
 	}
-	if run := a.harnessCommand(strings.TrimSpace(a.draft)); run != nil {
+	tab := &a.tabs[a.current]
+	if len(tab.files.pending) > 0 {
+		return
+	}
+	if run := a.harnessCommand(strings.TrimSpace(a.draft)); run != nil && len(tab.files.active) == 0 {
 		run()
 		return
 	}
@@ -307,30 +313,30 @@ func (a *app) send() {
 		return
 	}
 	if a.presentation.Queue.Editing || (a.queueMode() != "Off" && (a.turn != nil || !a.busy && a.presentation.Queue.Count > 0)) {
-		if strings.TrimSpace(a.draft) != "" {
+		if a.hasPrompt() {
 			a.queueDo("submit")
 		}
 		return
 	}
-	if a.busy || a.h == nil || a.turns != nil || strings.TrimSpace(a.draft) == "" {
+	if a.busy || a.h == nil || a.turns != nil || !a.hasPrompt() {
 		return
 	}
 	if p := a.tabs[a.current].pages; p != nil && (!p.ready || !p.loaded) {
 		if p.resumeError == "" && (p.loaded || p.failure == "") {
-			p.queued = a.draft
+			p.queued = tab.promptText(a.draft)
 		}
 		return
 	}
 	if a.sid == "" {
-		draft := a.draft
+		draft := tab.promptText(a.draft)
 		a.createSession(a.defaults, func() {
-			if a.draft == draft {
+			if a.tabs[a.current].promptText(a.draft) == draft {
 				a.send()
 			}
 		})
 		return
 	}
-	a.submit(a.tabs[a.current].withContext(a.draft), true)
+	a.submit(tab.withContext(tab.promptText(a.draft)), true)
 }
 
 func (a *app) submit(prompt string, clearDraft bool) {
@@ -338,14 +344,19 @@ func (a *app) submit(prompt string, clearDraft bool) {
 	if !ok || text == "" {
 		return
 	}
+	var files []acp.Attachment
 	if clearDraft {
+		d := &a.tabs[a.current].files
+		files = d.resolve(d.active, text)
+		d.active = nil
+		d.prune()
 		a.draft = ""
 		a.tabs[a.current].chips = nil
 	}
-	a.sendPrompt(text)
+	a.sendPrompt(text, files...)
 }
 
-func (a *app) sendPrompt(text string) {
+func (a *app) sendPrompt(text string, files ...acp.Attachment) {
 	a.cancelLatest()
 	id := a.sid
 	usageRevision := a.tabs[a.current].usageRevision
@@ -357,7 +368,7 @@ func (a *app) sendPrompt(text string) {
 	h := a.h
 	go func() {
 		start := time.Now()
-		generation, err := h.Prompt(id, text)
+		generation, err := h.Prompt(id, text, files)
 		if generation.ElapsedMS <= 0 {
 			generation.ElapsedMS = time.Since(start).Milliseconds()
 			generation.Turn = true

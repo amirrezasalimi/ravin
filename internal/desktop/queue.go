@@ -62,6 +62,7 @@ type queueCommand struct {
 }
 
 type queueDraft struct {
+	Files []string    `json:"files,omitempty"`
 	Text  string      `json:"text"`
 	Chips []draftChip `json:"chips,omitempty"`
 	Start int         `json:"start,omitempty"`
@@ -105,6 +106,9 @@ func (a *app) queueEvent(cmd queueCommand) error {
 		if err := json.Unmarshal(cmd.Value, &d); err != nil {
 			return err
 		}
+		if len(d.Files) > 0 {
+			return fmt.Errorf("attachments must be added in the composer")
+		}
 		var check chatTab
 		for _, chip := range d.Chips {
 			if err := check.addChip(chip); err != nil {
@@ -121,7 +125,7 @@ func (a *app) queueEvent(cmd queueCommand) error {
 		"op": cmd.Op, "value": cmd.Value,
 		"provider": a.key, "session": a.sid, "mode": a.queueMode(), "ready": ready,
 		"busy": a.busy, "asking": a.asking, "canSteer": canSteer,
-		"draft": queueDraft{a.draft, tab.chips, tab.selectionStart, tab.selectionEnd},
+		"draft": queueDraft{Text: a.draft, Chips: tab.chips, Start: tab.selectionStart, End: tab.selectionEnd, Files: tab.files.active},
 	}
 	if cmd.ID > 0 {
 		event["id"] = cmd.ID
@@ -136,17 +140,22 @@ func (a *app) queueEvent(cmd queueCommand) error {
 	}
 	var effect struct {
 		Draft, Deliver, Steer *queueDraft
+		Retained              []string
 		Interrupt             bool
 		Notice                string
 	}
 	if err = json.Unmarshal([]byte(result), &effect); err != nil {
 		return err
 	}
+	tab.files.queued = effect.Retained
+	defer tab.files.prune()
 	if effect.Notice != "" {
 		a.notice, a.noticeUntil = effect.Notice, time.Now().Add(4*time.Second)
 	}
 	if d := effect.Draft; d != nil {
 		a.draft, tab.chips = d.Text, d.Chips
+		tab.files.active = d.Files
+		tab.files.previous = d.Text
 		tab.selectionStart, tab.selectionEnd = d.Start, d.End
 		if cmd.Op == "edit" {
 			tab.selectionStart = utf8.RuneCountInString(d.Text)
@@ -164,8 +173,8 @@ func (a *app) queueEvent(cmd queueCommand) error {
 	if d == nil {
 		return nil
 	}
-	draft := chatTab{chips: d.Chips}
-	text, ok := a.filterEvent("prompt", draft.withContext(d.Text))
+	draft := chatTab{chips: d.Chips, files: draftFiles{active: d.Files, items: tab.files.items}}
+	text, ok := a.filterEvent("prompt", draft.withContext(draft.promptText(d.Text)))
 	if !ok || strings.TrimSpace(text) == "" {
 		if effect.Steer != nil {
 			a.queueDo("steerFailed")
@@ -196,7 +205,7 @@ func (a *app) queueEvent(cmd queueCommand) error {
 			})
 		}()
 	} else if ready && !a.busy {
-		a.sendPrompt(text)
+		a.sendPrompt(text, tab.files.resolve(d.Files, text)...)
 	} else {
 		a.queueDo("failed")
 	}

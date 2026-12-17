@@ -110,7 +110,7 @@ func (a *app) toggleFiles() {
 }
 
 func (a *app) shortcuts(c *ui.Context) {
-	if a.dialog != "" || a.renaming != "" {
+	if a.dialog != "" || a.renaming != "" || a.previewImage != nil || a.lightbox != "" {
 		return
 	}
 	if len(a.marked) > 0 && c.Shortcut(0, ui.KeyEscape) {
@@ -120,7 +120,7 @@ func (a *app) shortcuts(c *ui.Context) {
 	if a.palette || a.terminalFocused && !a.preferences {
 		return
 	}
-	if a.presentation.Queue.Count > 0 && !a.presentation.Queue.Editing && (!a.opts.CmdEnter || strings.TrimSpace(a.draft) == "") && !a.preferences && a.picker == "" && len(a.permissions) == 0 && c.Shortcut(ui.Super, ui.KeyEnter) {
+	if a.presentation.Queue.Count > 0 && !a.presentation.Queue.Editing && (!a.opts.CmdEnter || !a.hasPrompt()) && !a.preferences && a.picker == "" && len(a.permissions) == 0 && c.Shortcut(ui.Super, ui.KeyEnter) {
 		a.queueDo("steer")
 		return
 	}

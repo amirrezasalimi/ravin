@@ -158,7 +158,7 @@ func (a *app) prepareHistory(p *historyPages) {
 	if p.loaded {
 		a.bufferHistory(p)
 	}
-	if p.queued != a.draft {
+	if p.queued != a.tabs[a.current].promptText(a.draft) {
 		p.queued = ""
 	}
 	if a.busy {

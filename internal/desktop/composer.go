@@ -49,6 +49,7 @@ func (a *app) composer(c *ui.Context) {
 		if a.presentation.Queue.Count > 0 {
 			a.component(c, "messageQueue", nil, nil)
 		}
+		a.attachmentChips(c, tab)
 		if len(tab.chips) > 0 {
 			a.surface(c, "composerContext", props{"chips": tab.chips}, func() {
 				ui.Row(c.Key("chips")).FillWidth().Wrap().Gap(4).Children(func() {
@@ -70,6 +71,7 @@ func (a *app) composer(c *ui.Context) {
 		}
 		anchor := ui.Row(c).FillWidth().MinHeight(49).Radius(25).Background(windowBG.Alpha(.45)).Border(1, edge).Padding(8, 9).Gap(8).AlignItems(ui.Center)
 		var input ui.Element
+		tab.files.addPaths(anchor.DroppedFiles())
 		var menu *commandMenu
 		anchor.Children(func() {
 			a.component(c, "composer", nil, parts{
@@ -84,6 +86,10 @@ func (a *app) composer(c *ui.Context) {
 					}
 					popover(c, add, &a.addOpen, func() {
 						ui.Column(c).Width(210).Children(func() {
+							if nav(c, "clip", "Attach files or images", false) {
+								a.addOpen = false
+								a.chooseAttachments()
+							}
 							if nav(c, "folder", "Insert project file path", false) {
 								a.browse(a.cwd)
 								a.addOpen = false
@@ -110,10 +116,13 @@ func (a *app) composer(c *ui.Context) {
 						input.SetTextSelection(tab.selectionStart, tab.selectionEnd)
 						tab.restoreCaret = false
 					}
-					tab.selectionStart, tab.selectionEnd = input.TextSelection()
+					a.attachmentInput(input, tab)
+					if a.previewFile == nil {
+						tab.selectionStart, tab.selectionEnd = input.TextSelection()
+					}
 					menu = ui.Local(input, "commands", func() commandMenu { return commandMenu{} })
 					input.AutoComplete(ui.AutoCompleteList).OnTextKey(func(k ui.TextKey) bool {
-						if k.Key == ui.KeyEnter && k.Mods == ui.Super && a.presentation.Queue.Count > 0 && !a.presentation.Queue.Editing && (!a.opts.CmdEnter || strings.TrimSpace(k.Text()) == "") {
+						if k.Key == ui.KeyEnter && k.Mods == ui.Super && a.presentation.Queue.Count > 0 && !a.presentation.Queue.Editing && (!a.opts.CmdEnter || strings.TrimSpace(k.Text()) == "" && len(tab.files.active) == 0) {
 							a.queueDo("steer")
 							return true
 						}
@@ -149,7 +158,7 @@ func (a *app) composer(c *ui.Context) {
 				"send": func(widget) {
 					label := "Send message"
 					editing := a.presentation.Queue.Editing
-					queueing := a.turn != nil && a.queueMode() != "Off" && strings.TrimSpace(a.draft) != ""
+					queueing := a.turn != nil && a.queueMode() != "Off" && a.hasPrompt()
 					stop := a.asking && !queueing && !editing
 					if editing {
 						label = "Save to queue"
@@ -161,7 +170,7 @@ func (a *app) composer(c *ui.Context) {
 					if a.asking && !stop && iconAction(c, "stop", "Stop response", false, 24, 14) {
 						a.stop()
 					}
-					sendable := (!a.busy || editing || queueing) && a.h != nil && !a.disconnected() && strings.TrimSpace(a.draft) != "" && a.turns == nil
+					sendable := (!a.busy || editing || queueing) && a.h != nil && !a.disconnected() && a.hasPrompt() && a.turns == nil
 					send := ui.Row(c.Key("send")).Size(28, 28).Center().Radius(14).Focusable().Label(label).Tooltip(label).Disabled(!sendable && !stop)
 					// MyGo also dims the entire disabled control.
 					bg, fg := ink.Alpha(.70), frost.Alpha(.48)

@@ -281,7 +281,7 @@ func (a *app) fork(m *acp.Event, skip int, replacement string) {
 			if p := t.pages; p != nil && p.cancel != nil {
 				p.cancel()
 			}
-			*t = chatTab{key: t.key, dir: dir, choice: a.liveSelection(id), chips: t.chips, selectionStart: t.selectionStart, selectionEnd: t.selectionEnd}
+			*t = chatTab{key: t.key, dir: dir, choice: a.liveSelection(id), chips: t.chips, files: t.files, selectionStart: t.selectionStart, selectionEnd: t.selectionEnd}
 			a.selectSession(id, rows)
 			if paged {
 				t.pages = &historyPages{loaded: true, ready: true, older: page.Older}

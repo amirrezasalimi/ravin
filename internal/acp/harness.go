@@ -84,7 +84,7 @@ type Usage struct {
 	Model      string
 	Reported   bool
 }
-type Capabilities struct{ List, Load, Fork, Resume bool }
+type Capabilities struct{ List, Load, Fork, Resume, Image, EmbeddedContext bool }
 type Turn struct{ ID, Text string }
 type Editor interface {
 	Turns(sessionID string) ([]Turn, error)
@@ -128,7 +128,7 @@ type Harness interface {
 	Load(id, cwd string) ([]Event, error)
 	Resume(id, cwd string) error
 	Fork(id, cwd string) (string, error)
-	Prompt(string, string) (Generation, error)
+	Prompt(string, string, []Attachment) (Generation, error)
 	Cancel(string) error
 	Close()
 }

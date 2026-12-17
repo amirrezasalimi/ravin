@@ -66,6 +66,7 @@ func (spec Provider) Connect(ctx context.Context, cwd string, emit func(Event)) 
 	var init struct {
 		AgentCapabilities struct {
 			LoadSession         bool
+			PromptCapabilities  struct{ Image, EmbeddedContext bool }
 			SessionCapabilities struct{ List, Fork, Resume *struct{} }
 		}
 	}
@@ -76,6 +77,8 @@ func (spec Provider) Connect(ctx context.Context, cwd string, emit func(Event)) 
 	}
 	c := init.AgentCapabilities
 	a.caps = Capabilities{List: c.SessionCapabilities.List != nil, Load: c.LoadSession, Fork: c.SessionCapabilities.Fork != nil, Resume: c.SessionCapabilities.Resume != nil}
+	a.caps.Image = c.PromptCapabilities.Image
+	a.caps.EmbeddedContext = c.PromptCapabilities.EmbeddedContext
 	return a, nil
 }
 
@@ -171,12 +174,12 @@ func (a *acp) create(method, id, cwd string) (string, error) {
 	return r.SessionID, nil
 }
 
-func (a *acp) Prompt(id, text string) (Generation, error) {
+func (a *acp) Prompt(id, text string, files []Attachment) (Generation, error) {
 	var result struct {
 		StopReason string
 		Usage      struct{ OutputTokens int64 }
 	}
-	if err := a.call("session/prompt", object{"sessionId": id, "prompt": []object{{"type": "text", "text": text}}}, &result); err != nil {
+	if err := a.call("session/prompt", object{"sessionId": id, "prompt": a.promptBlocks(text, files)}, &result); err != nil {
 		return Generation{}, err
 	}
 	switch result.StopReason {

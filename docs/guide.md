@@ -75,6 +75,12 @@ During a reply, submit another message to queue it. Expand **Queued** above the 
 - **Fork through this message** keeps the selected message and everything before it in the same tab. Return to the original with **… → Parent session**. Both actions are available on hover or right-click and require the OpenCode V2 API. Branches share the checkout; files are not rolled back.
 - Lua hooks `config` (`id=value`), `fork` (child ID) and `refresh` (current ID) report successful operations.
 
+## Attachments
+
+Choose **+ → Attach files or images**, drop files on the composer, or paste a screenshot or copied files. Ravin inserts `[Image 1]` or `[File 1]` at the cursor. Click a thumbnail to see the full image; press **Esc** or click the upper-right **×** to close the preview.
+
+Pasting at least 2,000 characters or 20 line breaks creates a `pasted-1.txt` chip above the prompt. Shorter pastes stay inline. Click a chip’s **×** to remove it, or use **Backspace** just after an inline marker. Attachments stay with their draft or queued message. Local files are shared with the agent by file URI; pasted images and text are sent from memory.
+
 ## Agent questions
 
 When OpenCode sends an ACP form, it temporarily replaces the composer. Click a choice or press **1–9** outside the text field. Select multiple choices when offered. A typed answer replaces a single choice or adds to a multiple selection.

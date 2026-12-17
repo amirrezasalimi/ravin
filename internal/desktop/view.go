@@ -73,18 +73,32 @@ func (a *app) view(c *ui.Context) {
 				})
 			})
 		}
-		if img := a.pictures[a.lightbox]; img != nil {
+		img := a.pictures[a.lightbox]
+		if a.previewImage != nil {
+			img = a.previewImage
+		}
+		if img != nil {
 			open := true
-			ui.Modal(c.Key("lightbox"), &open, func() {
-				if ui.Image(c, img).Size(width*.84, height*.78).Fit(ui.Contain).Clicked() {
-					open = false
+			ui.DialogBase(c.Key("lightbox"), &open, func(backdrop, panel ui.Element) {
+				backdrop.Background(ui.RGBA(0, 0, 0, .66))
+				panel.Background(canvas).Radius(14).Padding(12)
+				ui.Image(c, img).Size(width*.84, height*.78).Fit(ui.Contain)
+				close := ui.Row(c.Key("dismiss")).Absolute().Top(8).Right(8).Size(26, 26).Radius(13).Center().Background(card.Alpha(.94)).Cursor(ui.CursorPointer).Focusable().Label("Close preview")
+				if close.Hovered() {
+					close.Background(popoverBG)
 				}
-				if chip(c.Key("dismiss"), "Close").Clicked() {
+				close.Children(func() { glyph(c, "close").Size(14, 14).TextColor(ink) })
+				if close.Clicked() {
 					open = false
 				}
 			})
 			if !open {
 				a.lightbox = ""
+				if a.previewFile != nil {
+					a.tabs[a.current].restoreCaret = true
+					a.focusPrompt = true
+				}
+				a.previewImage, a.previewFile = nil, nil
 			}
 		}
 		ui.Row(c).FillWidth().Grow(1).MinHeight(0).Padding(0, 5, 5).Children(func() {

@@ -41,7 +41,10 @@ local function nextItem(q,e,out)
   q.flight=table.remove(q.items,1)
   out.deliver=q.flight
 end
-function v.queueDispatch(e)
+local function hasContent(d)
+  return type(d.text)=='string' and (d.text:match('%S') or (d.files and #d.files>0))
+end
+local function dispatch(e)
   local k=key(e)
   local q=state.chats[k]
   local op=e.op
@@ -73,9 +76,10 @@ function v.queueDispatch(e)
   if q.editing then
     if op=='save' or op=='submit' or op=='cancel' then
       if op~='cancel' then
-        if not e.draft.text:match('%S') then return {handled=true,notice='Enter a message'} end
+        if not hasContent(e.draft) then return {handled=true,notice='Enter a message'} end
         local _,item=find(q,q.editing)
         item.text,item.chips=e.draft.text,e.draft.chips
+        item.files=e.draft.files
       end
       out.draft=q.saved
       q.saved,q.editing=nil,nil
@@ -85,7 +89,7 @@ function v.queueDispatch(e)
   end
   if op=='submit' or op=='add' then
     local draft=op=='submit' and e.draft or e.value
-    assert(type(draft.text)=='string' and draft.text:match('%S'),'empty queue message')
+    assert(hasContent(draft),'empty queue message')
     local mode=e.mode
     if op=='submit' then
       local submission=v.emit('submit',{mode=mode,text=draft.text,chips=draft.chips,session=e.session,asking=e.asking})
@@ -96,11 +100,12 @@ function v.queueDispatch(e)
       else
         draft,mode=submission,submission.mode
       end
-      assert(type(draft.text)=='string' and draft.text:match('%S'),'empty queue message')
+      draft.files=e.draft.files
+      assert(hasContent(draft),'empty queue message')
       out.draft={text=''}
     end
     state.serial=state.serial+1
-    local m={id=state.serial,text=draft.text,chips=draft.chips}
+    local m={id=state.serial,text=draft.text,chips=draft.chips,files=draft.files}
     table.insert(q.items,m)
     if mode=='Pause' or not e.ready or (e.busy and not e.asking and op=='add') then q.paused=true end
     if not e.asking or op=='add' or (mode~='Steer' and mode~='Interrupt') then
@@ -137,7 +142,7 @@ function v.queueDispatch(e)
       out.draft=m
     end
   elseif op=='steer' or op=='interrupt' then
-    if op=='steer' and e.asking and e.canSteer then
+    if op=='steer' and e.asking and e.canSteer and not m.files then
       q.steering=m.id
       out.steer=m
     else
@@ -148,6 +153,24 @@ function v.queueDispatch(e)
       elseif e.asking then out.notice='Live steering unavailable · sending next'
       else nextItem(q,e,out) end
     end
+  end
+  return out
+end
+
+-- Report only references still held by this chat. The host owns the bytes.
+function v.queueDispatch(e)
+  local out=dispatch(e)
+  local q=chat(e)
+  if q then
+    local function keep(m)
+      for _,key in ipairs(m and m.files or {}) do
+        out.retained=out.retained or {}
+        table.insert(out.retained,key)
+      end
+    end
+    keep(q.saved)
+    keep(q.flight)
+    for _,m in ipairs(q.items) do keep(m) end
   end
   return out
 end
@@ -175,7 +198,8 @@ v.component('messageQueue',function(ctx)
       local m=q.items[i]
       if not m then return end
       local title=i..'. '..m.text:gsub('%s+',' ')
-      if m.chips and #m.chips>0 then title=title..'  ·  '..#m.chips..' attached' end
+      local count=#(m.chips or {})+#(m.files or {})
+      if count>0 then title=title..'  ·  '..count..' attached' end
       local row={ui.style(ui.text(title),{grow=1,size=12,single=true,tooltip=m.text})}
       if not q.editing then
         local controls={}

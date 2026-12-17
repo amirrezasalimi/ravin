@@ -19,6 +19,7 @@ type chatTab struct {
 	selectionStart, selectionEnd int
 	restoreCaret                 bool
 	chips                        []draftChip
+	files                        draftFiles
 	kind, ref                    string
 	data                         json.RawMessage
 	editing                      *inlineEdit
