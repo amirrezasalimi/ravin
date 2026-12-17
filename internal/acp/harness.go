@@ -12,6 +12,7 @@ type Provider struct {
 	InstallQuota    func() error
 	Quota           func(context.Context, string, string) (Quota, error)
 	ActivateAccount func(context.Context, string, string) error
+	AuthFailure     func(context.Context, string, string, time.Time) string
 	RenameAccount   func(context.Context, string, string, string) error
 	CompactModel    func(*string) (string, error)
 	Compact         func(context.Context, string, string) (time.Time, error)

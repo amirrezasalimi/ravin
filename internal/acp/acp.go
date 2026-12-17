@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os/exec"
@@ -338,6 +339,11 @@ type rpcError struct {
 	Code    int
 	Message string
 	Data    json.RawMessage
+}
+
+func AuthRequired(err error) bool {
+	var rpc *rpcError
+	return errors.As(err, &rpc) && rpc.Code == -32000
 }
 
 func (e *rpcError) Error() string {

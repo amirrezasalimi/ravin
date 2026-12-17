@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -374,9 +375,15 @@ func (a *app) sendPrompt(text string, files ...acp.Attachment) {
 	a.asking, a.busy, a.problem = true, true, ""
 	a.receive(acp.Event{Role: "You", Text: text})
 	h := a.h
+	dir, authFailure := a.cwd, acp.Providers[a.key].AuthFailure
 	go func() {
 		start := time.Now()
 		generation, err := h.Prompt(id, text, files)
+		if authFailure != nil && acp.AuthRequired(err) {
+			if detail := authFailure(a.ctx, dir, id, start); detail != "" {
+				err = errors.New(detail)
+			}
+		}
 		if generation.ElapsedMS <= 0 {
 			generation.ElapsedMS = time.Since(start).Milliseconds()
 			generation.Turn = true

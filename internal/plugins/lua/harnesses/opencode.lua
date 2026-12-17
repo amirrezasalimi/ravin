@@ -102,6 +102,28 @@ function operations.quota(req,run,json)
   return q
 end
 
+-- ACP collapses provider.auth failures to -32000. Only inspect the latest
+-- turn, and never pass raw authentication responses to the UI or hooks.
+function operations.authFailure(req,run,json)
+  local rows=get(run,json,session(req.id)..'/message?limit=8&order=desc')
+  for _,m in ipairs(rows) do
+    if ((m.time or {}).created or 0)<req.since or m.type=='user' then break end
+    if m.type=='idle' then
+      local err=m.error or {}
+      if m.outcome~='failed' or err.type~='provider.auth' then break end
+      if err.status==403 then
+        if (err.message or ''):lower():find('country, region, or territory not supported',1,true) then
+          return 'Provider refused this request (HTTP 403): Country, region, or territory not supported.'
+        end
+        return 'Provider denied access (HTTP 403). Check account and model access in OpenCode.'
+      end
+      if err.status==401 then return 'Provider rejected authentication (HTTP 401). Check your sign-in in OpenCode.' end
+      break
+    end
+  end
+  return ''
+end
+
 function operations.activateAccount(req,run)
   local raw,err=run({'api','post','/api/credential/'..escape(req.id)..'/activate'})
   assert(raw,err)
