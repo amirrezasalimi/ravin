@@ -156,6 +156,43 @@ func (a *app) quotaRing(c *ui.Context) {
 	})
 }
 
+func (a *app) switchAccount(q *quotaState, spec acp.Provider, accountID string) {
+	conn, h := a.connection, a.h
+	a.cancelLatest()
+	a.taskThen(func() error {
+		if err := spec.ActivateAccount(a.ctx, q.dir, accountID); err != nil {
+			return fmt.Errorf("account update failed: %w", err)
+		}
+		// ACP caches the model catalog per directory. Credential changes
+		// don't necessarily publish a catalog update to the running client.
+		h.Close()
+		return nil
+	}, func() {
+		conn.models = make(map[string][]acp.Choice)
+		conn.settings, conn.commands = nil, nil
+		conn.compactModel = nil
+		for i := range conn.tabs {
+			t := &conn.tabs[i]
+			if t.id == "" || t.kind != "" {
+				continue
+			}
+			// Resume from the provider's session selection, not cached IDs.
+			t.choice = selection{}
+			if conn.caps.Resume && spec.History != nil && !t.cold {
+				// Preserve local failed prompts, queue and drafts across rebind.
+				if t.pages == nil {
+					t.pages = &historyPages{loaded: true}
+				}
+				t.pages.ready, t.pages.queued, t.pages.resumeError = false, "", ""
+			} else {
+				t.cold = true
+			}
+		}
+		a.quota, a.picker = nil, ""
+		a.connect(conn.key)
+	})
+}
+
 func (a *app) quotaAccounts(c *ui.Context, q *quotaState, spec acp.Provider) {
 	if len(q.data.Accounts) == 0 {
 		return
@@ -173,7 +210,7 @@ func (a *app) quotaAccounts(c *ui.Context, q *quotaState, spec acp.Provider) {
 			}
 		}
 	})
-	disabled := a.busy || q.loading
+	disabled := a.busy || q.loading || a.resuming != nil || a.loading != nil || a.turn != nil
 	draw := func() {
 		for i, account := range q.data.Accounts {
 			row := c.Key(i)
@@ -214,7 +251,7 @@ func (a *app) quotaAccounts(c *ui.Context, q *quotaState, spec acp.Provider) {
 				})
 				if canSwitch && button.Clicked() {
 					q.edit = ""
-					a.loadQuota(q, func(ctx context.Context) error { return spec.ActivateAccount(ctx, q.dir, account.ID) })
+					a.switchAccount(q, spec, account.ID)
 				}
 				if !account.ReadOnly && account.ID != "" && spec.RenameAccount != nil && iconAction(row, "pen", "Rename account", disabled, 22, 13) {
 					q.edit, q.label, q.focus = account.ID, account.Label, true

@@ -249,7 +249,7 @@ func (a *app) drawEditor(c *ui.Context, tab *chatTab) {
 			return false
 		})
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Text(c, "Original chat stays available in Parent session.").FontSize(12).TextColor(muted).Grow(1).MinWidth(0)
+			ui.Text(c, "Replaces this prompt and later replies. Files stay as they are.").FontSize(12).TextColor(muted).Grow(1).MinWidth(0)
 			if chip(c.Key("cancel"), "Cancel").Disabled(a.busy).Clicked() {
 				cancel = true
 			}
@@ -263,7 +263,7 @@ func (a *app) drawEditor(c *ui.Context, tab *chatTab) {
 				c.After(0)
 			} else if send && strings.TrimSpace(edit.text) != "" {
 				if text, ok := a.filterEvent("edit", edit.text); ok && strings.TrimSpace(text) != "" {
-					a.fork(&edit.message, edit.skip, text)
+					a.replacePrompt(edit.message, edit.skip, text)
 				}
 			}
 		}
@@ -309,7 +309,7 @@ func (a *app) message(c *ui.Context, i int, m acp.Event, streaming, bubble bool)
 					a.branchAt(i, false)
 				}
 			} else if a.caps.Fork && menu.Item("Fork session").Chosen() {
-				a.fork(nil, 0, "")
+				a.fork(nil, 0)
 			}
 		})
 	}

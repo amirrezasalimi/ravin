@@ -66,7 +66,7 @@ func scriptedProvider(key, command string, spec plugins.Adapter) Provider {
 	if slices.Contains(spec.Operations, "usage") {
 		p.Usage = a.usage
 	}
-	if slices.Contains(spec.Operations, "turns") && slices.Contains(spec.Operations, "forkMessage") {
+	if slices.Contains(spec.Operations, "turns") && slices.Contains(spec.Operations, "forkMessage") && slices.Contains(spec.Operations, "revertMessage") {
 		p.Edit = func(ctx context.Context, cwd string) Editor { return scriptEditor{a, ctx, cwd} }
 	}
 	return p
@@ -193,9 +193,15 @@ func (e scriptEditor) Turns(id string) ([]Turn, error) {
 	return turns, err
 }
 
-func (e scriptEditor) ForkMessage(id string, m Event, edit bool, skip int) (string, error) {
+func (e scriptEditor) ForkMessage(id string, m Event, skip int) (string, error) {
 	var child string
 	err := e.call(e.ctx, e.dir, "forkMessage", object{"id": id, "messageID": m.MessageID, "nextID": m.NextID,
-		"text": m.Text, "role": m.Role, "edit": edit, "skip": skip}, &child)
+		"text": m.Text, "role": m.Role, "skip": skip}, &child)
 	return child, err
+}
+
+func (e scriptEditor) RevertMessage(id string, m Event, skip int) error {
+	var ok bool
+	return e.call(e.ctx, e.dir, "revertMessage", object{"id": id, "messageID": m.MessageID,
+		"text": m.Text, "role": m.Role, "edit": true, "skip": skip, "failed": m.FailedPrompt, "sentAt": m.At.UnixMilli()}, &ok)
 }

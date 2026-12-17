@@ -117,6 +117,9 @@ func (a *app) queueEvent(cmd queueCommand) error {
 		}
 	}
 	ready := a.h != nil && a.turns == nil && (tab.pages == nil || tab.pages.ready && tab.pages.loaded)
+	if ready && !a.busy && (cmd.Op == "submit" || cmd.Op == "resume" || cmd.Op == "finish") && !a.modelReady() {
+		ready = false
+	}
 	steer, canSteer := a.h.(acp.Steerer)
 	if (cmd.Op == "interrupt" || cmd.Op == "steer" || cmd.Op == "submit") && a.turn != nil && (a.turn.pending || a.turn.stopped) {
 		return nil

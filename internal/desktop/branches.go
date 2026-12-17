@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"fmt"
+	"strings"
 
 	"ravin/internal/acp"
 )
@@ -156,7 +157,7 @@ func (a *app) regenerate(i int) {
 	}
 	if j := previousPrompt(a.messages[:i+1]); j >= 0 {
 		m := a.messages[j]
-		a.fork(&m, a.laterMatches(j), m.Text)
+		a.replacePrompt(m, a.laterMatches(j), m.Text)
 		return
 	}
 	// A long response can fill multiple pages. Search behind the viewport
@@ -170,7 +171,7 @@ func (a *app) regenerate(i int) {
 	for _, events := range p.ahead {
 		if j := previousPrompt(events); j >= 0 {
 			m := events[j]
-			a.fork(&m, 0, m.Text)
+			a.replacePrompt(m, 0, m.Text)
 			return
 		}
 	}
@@ -192,7 +193,7 @@ func (a *app) regenerate(i int) {
 			cursor = page.Older
 		}
 		return fmt.Errorf(missing)
-	}, func() { a.fork(&prompt, 0, prompt.Text) })
+	}, func() { a.replacePrompt(prompt, 0, prompt.Text) })
 }
 
 func (a *app) laterMatches(i int) int {
@@ -223,10 +224,79 @@ func (a *app) branchAt(i int, edit bool) {
 		a.tabs[a.current].editing = &inlineEdit{key: key, message: m, text: m.Text, skip: skip, focus: true}
 		return
 	}
-	a.fork(&m, skip, "")
+	a.fork(&m, skip)
 }
 
-func (a *app) fork(m *acp.Event, skip int, replacement string) {
+func (a *app) replacePrompt(m acp.Event, skip int, text string) {
+	if a.busy || a.sid == "" || a.resuming != nil || a.disconnected() || text == "" || !a.modelReady() {
+		return
+	}
+	if p := a.tabs[a.current].pages; p != nil && (!p.loaded || !p.ready) {
+		a.problem = "Wait for this chat to finish loading before retrying."
+		return
+	}
+	// Run transforms before committing the rewind. Recorded prompts have
+	// already been transformed and must not be transformed a second time.
+	if text != m.Text {
+		var ok bool
+		text, ok = a.filterEvent("prompt", text)
+		if !ok || strings.TrimSpace(text) == "" {
+			return
+		}
+	}
+	conn, id, dir, editor := a.connection, a.sid, a.cwd, a.editor
+	history := acp.Providers[a.key].History
+	paged := a.caps.Resume && history != nil
+	want := a.liveSelection(id)
+	var page acp.Page
+	var rows []acp.Event
+	a.cancelLatest()
+	a.taskThen(func() error {
+		if err := editor.RevertMessage(id, m, skip); err != nil {
+			return err
+		}
+		var err error
+		if paged {
+			page, err = history(a.ctx, dir, id, "")
+			if err == nil {
+				err = conn.h.Resume(id, dir)
+			}
+		} else {
+			rows, err = conn.h.Load(id, dir)
+		}
+		if err != nil {
+			return fmt.Errorf("chat rewound but not reloaded; refresh before sending: %w", err)
+		}
+		return nil
+	}, func() {
+		if conn != a.connection || id != a.sid {
+			if i := a.findTab(id); i >= 0 {
+				a.tabs[i].cold = true
+			}
+			return
+		}
+		t := &a.tabs[a.current]
+		if p := t.pages; p != nil && p.cancel != nil {
+			p.cancel()
+		}
+		a.selectSession(id, rows)
+		if paged {
+			t.pages = &historyPages{loaded: true, ready: true, older: page.Older}
+			t.usage, a.messages = page.Usage, page.Events
+		}
+		a.busy = true
+		a.applySelection(conn, id, want, func(err error) {
+			a.busy = false
+			if err != nil {
+				a.problem = err.Error()
+			} else if conn == a.connection && id == a.sid {
+				a.sendPrompt(text)
+			}
+		})
+	})
+}
+
+func (a *app) fork(m *acp.Event, skip int) {
 	if a.busy || a.sid == "" {
 		return
 	}
@@ -245,7 +315,7 @@ func (a *app) fork(m *acp.Event, skip int, replacement string) {
 		if m == nil {
 			id, err = h.Fork(parent, dir)
 		} else {
-			id, err = editor.ForkMessage(parent, *m, replacement != "", skip)
+			id, err = editor.ForkMessage(parent, *m, skip)
 		}
 		if err != nil {
 			return err
@@ -289,14 +359,7 @@ func (a *app) fork(m *acp.Event, skip int, replacement string) {
 				a.messages = page.Events
 			}
 			a.hook("fork", id)
-			if replacement != "" && replacement == m.Text {
-				// The recorded prompt already includes the Lua prompt transform.
-				a.sendPrompt(replacement)
-			} else if replacement != "" {
-				a.submit(replacement, false)
-			} else {
-				a.task(a.list)
-			}
+			a.task(a.list)
 		})
 	})
 }

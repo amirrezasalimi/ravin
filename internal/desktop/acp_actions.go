@@ -123,7 +123,7 @@ func (a *app) acpAction(req bridge.ACPAction) error {
 		if a.sid == "" || !a.caps.Fork {
 			return fmt.Errorf("fork unavailable")
 		}
-		a.fork(nil, 0, "")
+		a.fork(nil, 0)
 	case "configure":
 		return a.configureChoice(req.ID, req.Value)
 	case "prompt":

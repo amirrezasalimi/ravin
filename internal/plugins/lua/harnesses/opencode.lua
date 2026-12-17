@@ -327,6 +327,12 @@ local function boundary(req,run,json)
   while true do
     local rows,cursor=get(run,json,base..query)
     for _,m in ipairs(rows) do
+      -- A rejected prompt may exist only in Ravin. Never search past a
+      -- different last prompt and rewind an older occurrence of the text.
+      if req.failed and req.skip==0 and m.type=='user' then
+        if (m.time or {}).created and m.time.created<req.sentAt then return nil end
+        assert(matches(m),'Chat changed. Refresh before retrying.')
+      end
       if matches(m) then
         if req.skip==0 then
           if req.edit then return assert(m.id) end
@@ -336,10 +342,30 @@ local function boundary(req,run,json)
       end
       newer=assert(m.id)
     end
+    if cursor=='' and req.failed and req.skip==0 then return nil end
     assert(cursor~='' and not seen[cursor],'Selected message not found. Refresh this chat and try again.')
     seen[cursor]=true
     query='cursor='..escape(cursor)
   end
+end
+function operations.revertMessage(req,run,json)
+  assert(req.role=='You' and req.edit,'expected a user prompt')
+  local id=boundary(req,run,json)
+  if not id then return true end
+  local path=session(req.id)..'/revert'
+  local info=get(run,json,session(req.id))
+  assert(not info.revert,'This chat already has a pending undo. Resolve it in OpenCode first.')
+  local raw,err=run({'api','post',path..'/stage','--data',json.encode({messageID=id,files=false})})
+  assert(raw,err)
+  local staged=json.decode(raw).data
+  assert(staged and staged.messageID==id,'Unexpected undo boundary. Check the chat in OpenCode.')
+  local committed,problem=run({'api','post',path..'/commit'})
+  if not committed then
+    local current=get(run,json,session(req.id))
+    if current.revert and current.revert.messageID==id then run({'api','delete',path}) end
+    error(problem)
+  end
+  return true
 end
 function operations.forkMessage(req,run,json)
   local before=boundary(req,run,json)

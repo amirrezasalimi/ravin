@@ -190,6 +190,10 @@ func (a *app) prepareHistory(p *historyPages) {
 			a.applySelection(conn, id, want, func(err error) {
 				conn.resuming = nil
 				p.ready = true
+				if conn == a.connection && id == a.sid && !a.modelReady() {
+					p.queued = ""
+					return
+				}
 				if err != nil {
 					p.queued = ""
 					if conn == a.connection && id == a.sid {

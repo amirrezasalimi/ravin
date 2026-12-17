@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"ravin/internal/acp"
 )
@@ -132,6 +133,25 @@ func (a *app) liveSelection(id string) selection {
 		}
 	}
 	return pick
+}
+
+// A resumed session can still name a model the active account cannot use.
+func (a *app) modelReady() bool {
+	opts := a.settings[a.sid]
+	if models := a.models[a.cwd]; a.sid == "" && len(models) > 0 {
+		opts = []acp.Selector{{ID: "preloaded", Category: "model", CurrentValue: a.defaults.Model, Options: models}}
+	}
+	for _, s := range opts {
+		if a.role(s) != "model" || s.CurrentValue == "" {
+			continue
+		}
+		if !slices.ContainsFunc(s.Options, func(v acp.Choice) bool { return v.Value == s.CurrentValue }) {
+			a.problem = "This model is unavailable. Choose a model for the active account."
+			a.picker, a.query, a.starredOnly = s.ID, "", false
+			return false
+		}
+	}
+	return true
 }
 
 func (a *app) rememberChoice(id string) {

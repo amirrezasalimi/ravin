@@ -86,7 +86,7 @@ During a reply, submit another message to queue it. Expand **Queued** above the 
 - **Refresh** reloads the active conversation and recent sessions, or just recent sessions while browsing history.
 - **Fork** continues the whole conversation in a new session. **Parent** returns to its source during this app run.
 - **Edit message** opens the prompt in place. **Send** (⌘Enter) continues in the same tab from just before that prompt. **Cancel** (Escape) leaves the original untouched. The composer draft stays separate. **Edit prompt…** in the toolbar also lists older prompts. Editing sends text only.
-- Hover over a reply and click **Regenerate response** beside Copy to resend the preceding text prompt in the same tab. The original conversation remains available from **Parent session**.
+- **Regenerate response** resends the preceding text prompt. Both editing and regenerating replace the selected turn and everything after it in the same session. Files stay as they are. Use **Fork** first to keep both versions.
 - If a turn fails before a reply appears, hover over your latest message to use the same **Regenerate response** button.
 - **Fork through this message** keeps the selected message and everything before it in the same tab. Return to the original with **… → Parent session**. Both actions are available on hover or right-click and require the OpenCode V2 API. Branches share the checkout; files are not rolled back.
 - Lua hooks `config` (`id=value`), `fork` (child ID) and `refresh` (current ID) report successful operations.
@@ -107,7 +107,7 @@ Use **Next** and **Back** to review your picks. **Skip** leaves an optional step
 
 Click the ring beside context usage. It shows the lowest remaining percentage across applicable limits. The popover shows each limit and its local reset time. A dot means no percentage is available. Use the refresh icon to check again.
 
-The active account is highlighted. Click another saved account to make it active across OpenCode for that integration. Click the pencil to edit a label and press Enter or click the checkmark. Environment connections are read-only.
+The active account is highlighted. Click another saved account to make it active across OpenCode for that integration. Ravin reconnects and refreshes the available models. If the current model is unavailable, choose one from the picker before retrying. Click the pencil to edit a label and press Enter or click the checkmark. Environment connections are read-only.
 
 OpenCode Go and workspace budgets use OpenCode’s usage API. Ravin installs the bundled [ChatGPT quota plugin](../internal/acp/ravin-quota) in OpenCode’s global configuration directory on first connection. It checks each Codex account independently without switching accounts. Credentials stay in OpenCode. Remove its `plugins` entry and leave the directory in place to keep it disabled.
 

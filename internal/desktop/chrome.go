@@ -397,7 +397,7 @@ func (a *app) sessionActions(c *ui.Context) {
 			a.open(parent)
 		}
 		if a.caps.Fork && action(c, "branch", "Fork session", a.busy) {
-			a.fork(nil, 0, "")
+			a.fork(nil, 0)
 		}
 		if a.editor != nil && a.caps.Load && action(c, "new", "Edit prompt…", a.busy) {
 			a.chooseTurn()

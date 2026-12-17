@@ -330,6 +330,9 @@ func (a *app) send() {
 		return
 	}
 	if a.sid == "" {
+		if !a.modelReady() {
+			return
+		}
 		draft := tab.promptText(a.draft)
 		a.createSession(a.defaults, func() {
 			if a.tabs[a.current].promptText(a.draft) == draft {
@@ -342,6 +345,9 @@ func (a *app) send() {
 }
 
 func (a *app) submit(prompt string, clearDraft bool) {
+	if !a.modelReady() {
+		return
+	}
 	text, ok := a.filterEvent("prompt", prompt)
 	if !ok || text == "" {
 		return

@@ -84,7 +84,7 @@ func (a *app) messageActions(c *ui.Context, i int, m acp.Event, show bool) {
 				},
 				"fork": func(widget) {
 					if a.caps.Fork && messageButton(c, "fork", "Fork session", a.busy) {
-						a.fork(nil, 0, "")
+						a.fork(nil, 0)
 					}
 				},
 			})

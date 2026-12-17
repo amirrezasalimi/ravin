@@ -88,7 +88,8 @@ type Capabilities struct{ List, Load, Fork, Resume, Image, EmbeddedContext bool 
 type Turn struct{ ID, Text string }
 type Editor interface {
 	Turns(sessionID string) ([]Turn, error)
-	ForkMessage(sessionID string, message Event, edit bool, skip int) (string, error)
+	ForkMessage(sessionID string, message Event, skip int) (string, error)
+	RevertMessage(sessionID string, message Event, skip int) error
 }
 
 type Session struct{ SessionID, Title, Cwd, UpdatedAt string }
