@@ -93,8 +93,24 @@ func Run() {
 		a.key, a.name = *key, saved.Name
 	}
 	mygo.App.WhenReady(func() {
-		w := mygo.NewWindow(mygo.WindowOptions{Title: "Ravin", Width: 1150, Height: 790, MinWidth: 680, MinHeight: 560, Vibrancy: mygo.VibrancyUnderWindow, TitleBarStyle: mygo.TitleBarHiddenInset, TrafficLightPosition: &mygo.Point{X: 12, Y: 13}, TitleBarHeight: 40, StateKey: "main", Content: ui.View(a.view)})
+		w := mygo.NewWindow(mygo.WindowOptions{
+			Title: "Ravin", Width: 1150, Height: 790, MinWidth: 680, MinHeight: 560,
+			Vibrancy: mygo.VibrancyUnderWindow, TitleBarStyle: mygo.TitleBarHiddenInset,
+			TrafficLightPosition: &mygo.Point{X: 12, Y: 13}, TitleBarHeight: 40,
+			HideWindowButtons: runtime.GOOS == "windows",
+			StateKey:          "main", Content: ui.View(a.view),
+		})
+		if runtime.GOOS == "windows" {
+			a.windowControls = trafficLights(w)
+		}
 		a.update = w.Update
+		go a.watchReleases()
+		w.OnClose(func(e *mygo.CloseEvent) {
+			if a.updates.installing {
+				e.PreventDefault()
+				w.Update(func() { a.updates.open = true })
+			}
+		})
 		w.OnBlur(func() { w.Update(a.cancelLatest) })
 		w.OnFocus(func() { w.Update(a.scheduleLatest) })
 		if runtime.GOOS == "darwin" {

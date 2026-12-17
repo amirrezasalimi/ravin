@@ -2,9 +2,19 @@
 
 Ravin connects to coding agents through the Agent Client Protocol (ACP). OpenCode is the first supported agent. The available controls depend on the capabilities of the selected agent and its adapter.
 
+## Updates
+
+Packaged builds check GitHub’s latest stable release on launch and every 30 minutes. A download icon appears beside the sidebar’s **Settings** gear when a newer build is available for your platform. Click it to read the release notes. The check sends no chat or project content.
+
+Choose **Update** to download and verify the signed update. Closing the panel keeps the download running in the background. When the update is ready, the download icon turns green and a small checkmark appears in its upper-right corner. Click the icon and choose **Restart** when you're ready, or reopen Ravin later.
+
+On a read-only or system-managed installation, **Download update** opens the matching installer or package instead. Source builds skip automatic checks.
+
 ## Releases
 
 Push a new `vMAJOR.MINOR.PATCH` tag on a committed revision (for example, `git tag v0.2.0` then `git push origin v0.2.0`). GitHub Actions passes that version to MyGo and publishes a GitHub Release with the macOS universal DMG, Windows x64 installer, Linux x86-64 packages, and `SHA256SUMS` after all three builds succeed.
+
+The workflow also publishes `update-<platform>.json` and a signed archive for each target. The Actions secret `MYGO_UPDATER_PRIVATE_KEY` must match `updates.publicKey` in `mygo.json`. Keep a private backup: installed clients only accept updates signed by that key. Versions predating the checker, including v0.1.0, need one manual upgrade.
 
 Upgrading from Veyr? Ravin uses `~/.config/veyr` if `~/.config/ravin` does not exist. Existing Lua scripts and session links keep working. For external MCP clients, update the executable path to `ravin` and keep the `-mcp` argument.
 

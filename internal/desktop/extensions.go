@@ -317,7 +317,7 @@ func (a *app) openPalette(filter string) {
 }
 
 func (a *app) pluginShortcuts(c *ui.Context) {
-	if a.dialog != "" || a.renaming != "" {
+	if a.dialog != "" || a.renaming != "" || a.updates.open {
 		return
 	}
 	if c.Shortcut(ui.Super|ui.Shift, ui.KeyP) {

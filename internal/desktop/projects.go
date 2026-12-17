@@ -3,7 +3,6 @@ package desktop
 import (
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -14,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"ravin/internal/acp"
+	"ravin/internal/background"
 )
 
 func (a *app) disconnected() bool {
@@ -251,7 +251,7 @@ func (a *app) changeDirectory(dir string) {
 		a.scriptError = err.Error()
 	}
 	go func() {
-		b, err := exec.Command("git", "-C", dir, "branch", "--show-current").Output()
+		b, err := background.Command("git", "-C", dir, "branch", "--show-current").Output()
 		if err == nil && len(b) > 1 {
 			a.update(func() {
 				if a.cwd == dir {

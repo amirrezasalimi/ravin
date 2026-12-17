@@ -24,6 +24,8 @@ Download a build and its SHA-256 checksum from [GitHub Releases](https://github.
 - **Linux** (x86-64): install the LuaJIT runtime (`libluajit-5.1.so.2`) and use the `.deb`, `.rpm`, or `.tar.gz`.
 - **Windows** (x64): run the setup executable. LuaJIT is bundled.
 
+Release builds [check for updates](docs/guide.md#updates) on launch and every 30 minutes. Click the download icon beside **Settings** to read the release notes and update.
+
 ## Run from source on macOS
 
 Install Go and Xcode Command Line Tools. Then run:

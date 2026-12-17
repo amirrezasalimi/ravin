@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"ravin/internal/background"
 	"ravin/internal/plugins"
 )
 
@@ -98,7 +99,7 @@ func (a adapter) call(ctx context.Context, dir, op string, params object, dst an
 		}
 		call, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
-		cmd := exec.CommandContext(call, a.command, args...)
+		cmd := background.CommandContext(call, a.command, args...)
 		cmd.Dir = dir
 		out, err := cmd.Output()
 		if call.Err() == context.DeadlineExceeded {

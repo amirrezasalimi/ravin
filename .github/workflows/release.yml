@@ -19,7 +19,6 @@ jobs:
           - runner: ubuntu-latest
             platform: linux/amd64
             files: |
-              dist/**/*.tar.gz
               dist/**/*.deb
               dist/**/*.rpm
           - runner: windows-latest
@@ -64,11 +63,18 @@ jobs:
           Copy-Item _luajit\COPYRIGHT resources\windows\LuaJIT-LICENSE.txt
       - name: Package with MyGo
         shell: bash
-        run: go tool mygo build -platform "${{ matrix.platform }}" -version "$GITHUB_REF_NAME" -o dist .
+        env:
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+        run: |
+          : "${MYGO_UPDATER_PRIVATE_KEY:?Missing update signing key}"
+          go tool mygo build -platform "${{ matrix.platform }}" -version "$GITHUB_REF_NAME" -o dist .
       - uses: actions/upload-artifact@v7
         with:
           name: ravin-${{ runner.os }}
-          path: ${{ matrix.files }}
+          path: |
+            ${{ matrix.files }}
+            dist/**/*.tar.gz
+            dist/**/update-*.json
           if-no-files-found: error
           retention-days: 7
 
@@ -89,8 +95,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mapfile -t files < <(find . -type f | sort)
-          for pattern in '*.dmg' '*-setup-*.exe' '*.tar.gz'; do
+          for pattern in '*.dmg' '*-setup-*.exe' '*.deb' '*.rpm'; do
             test -n "$(find . -name "$pattern" -print -quit)"
+          done
+          for target in darwin-universal windows-amd64 linux-amd64; do
+            test -n "$(find . -name "update-$target.json" -print -quit)"
+            test -n "$(find . -name "ravin-${GITHUB_REF_NAME#v}-$target.tar.gz" -print -quit)"
           done
           for file in "${files[@]}"; do
             (cd "$(dirname "$file")" && sha256sum "$(basename "$file")")

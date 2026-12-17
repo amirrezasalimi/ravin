@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -110,7 +111,7 @@ func (a *app) toggleFiles() {
 }
 
 func (a *app) shortcuts(c *ui.Context) {
-	if a.dialog != "" || a.renaming != "" || a.previewImage != nil || a.lightbox != "" {
+	if a.dialog != "" || a.renaming != "" || a.previewImage != nil || a.lightbox != "" || a.updates.open {
 		return
 	}
 	if len(a.marked) > 0 && c.Shortcut(0, ui.KeyEscape) {
@@ -168,8 +169,57 @@ func fadingTitle(c *ui.Context, title string, color ui.Color) {
 	}
 }
 
+// Match the macOS inset while keeping a larger hit area around each light.
+func trafficLights(w *mygo.Window) func(*ui.Context) {
+	mark := func(path string) *ui.SVG {
+		return ui.MustParseSVG([]byte(`<svg viewBox="0 0 10 10" width="10" height="10"><path fill="currentColor" d="` + path + `"/></svg>`))
+	}
+	lights := []struct {
+		label string
+		color ui.Color
+		icon  *ui.SVG
+		click func()
+	}{
+		{"Close window", ui.Hex("#ff5f57"), mark("M2 3L3 2L5 4L7 2L8 3L6 5L8 7L7 8L5 6L3 8L2 7L4 5Z"), w.Close},
+		{"Minimize window", ui.Hex("#febc2e"), mark("M1 4.25H9V5.75H1Z"), w.Minimize},
+		{"Maximize or restore window", ui.Hex("#28c840"), mark("M1.5 1.5H7L1.5 7ZM8.5 8.5H3L8.5 3Z"), w.ToggleMaximize},
+	}
+	return func(c *ui.Context) {
+		group := ui.Row(c.Key("lights")).Absolute().Left(8).Top(8)
+		reveal := group.Hovered() || group.FocusWithin()
+		group.Children(func() {
+			for i, light := range lights {
+				b := ui.ButtonBase(c.Key(light.label)).Size(22, 24).Center().Label(light.label)
+				if i == 2 {
+					b.MaximizeButton()
+				}
+				color := light.color
+				if !c.WindowActive() && !reveal {
+					color = muted.Alpha(.5)
+				}
+				if b.Pressed() {
+					b.Opacity(.7)
+				}
+				b.Children(func() {
+					ui.Row(c).Size(14, 14).Radius(7).Center().Background(color).Border(1, ui.RGBA(0, 0, 0, .1)).Children(func() {
+						if reveal {
+							ui.Icon(c, light.icon).Size(10, 10).TextColor(ui.RGBA(0, 0, 0, .68))
+						}
+					})
+				})
+				if b.Clicked() {
+					light.click()
+				}
+			}
+		})
+	}
+}
+
 func (a *app) bar(c *ui.Context) {
 	ui.Row(c).FillWidth().Height(40).Padding(0, 10, 0, 87).AlignItems(ui.Center).DragWindow().Children(func() {
+		if a.windowControls != nil {
+			a.windowControls(c)
+		}
 		a.component(c, "toolbar", props{"tabCount": len(a.tabs), "expanded": a.more}, parts{
 			"sidebar": func(widget) {
 				if iconAction(c, "sidebar", "Toggle sidebar  ⌘B", false, 26, 16) {

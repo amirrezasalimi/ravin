@@ -59,6 +59,7 @@ func (a *app) view(c *ui.Context) {
 		})
 		a.bar(c)
 		a.sessionDialog(c)
+		a.updateDialog(c)
 		if a.palette {
 			a.surface(c, "commandPalette", nil, func() { a.commandPalette(c) })
 		}

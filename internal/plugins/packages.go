@@ -13,12 +13,13 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
+
+	"ravin/internal/background"
 )
 
 type Package struct {
@@ -484,7 +485,7 @@ func (r request) run(ctx context.Context, cwd, dir string, grants []string) (str
 		if !filepath.IsAbs(r.Path) || !slices.Contains(grants, "process:"+r.Path) {
 			break
 		}
-		cmd := exec.CommandContext(ctx, r.Path, r.Args...)
+		cmd := background.CommandContext(ctx, r.Path, r.Args...)
 		cmd.Dir = cwd
 		cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=en_US.UTF-8"}
 		cmd.WaitDelay = time.Second

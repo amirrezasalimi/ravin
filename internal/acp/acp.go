@@ -11,6 +11,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"ravin/internal/background"
 )
 
 type object = map[string]any
@@ -44,7 +46,7 @@ type acp struct {
 }
 
 func (spec Provider) Connect(ctx context.Context, cwd string, emit func(Event)) (Harness, error) {
-	cmd := exec.CommandContext(ctx, spec.command, spec.args...)
+	cmd := background.CommandContext(ctx, spec.command, spec.args...)
 	cmd.Dir = cwd
 	in, err := cmd.StdinPipe()
 	if err != nil {

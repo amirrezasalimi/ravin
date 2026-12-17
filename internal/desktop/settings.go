@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"ravin/internal/acp"
+	"ravin/internal/background"
 	"ravin/internal/plugins"
 	"ravin/internal/theme"
 )
@@ -70,7 +71,7 @@ func (a *app) setup(dir string) {
 		a.device = "This Mac"
 	}
 	a.ref = "No ref"
-	if b, err := exec.Command("git", "-C", a.cwd, "branch", "--show-current").Output(); err == nil && len(b) > 1 {
+	if b, err := background.Command("git", "-C", a.cwd, "branch", "--show-current").Output(); err == nil && len(b) > 1 {
 		a.ref = strings.TrimSpace(string(b))
 	}
 }
@@ -404,7 +405,7 @@ func (a *app) workspacePage(c *ui.Context) {
 				ui.Text(c, "Use GitHub CLI to open the current repository’s pull requests.").TextColor(muted)
 				if chip(c, "Open pull requests").Clicked() {
 					go func() {
-						cmd := exec.Command("gh", "pr", "list", "--web")
+						cmd := background.Command("gh", "pr", "list", "--web")
 						cmd.Dir = a.cwd
 						if err := cmd.Run(); err != nil {
 							a.update(func() { a.page = ""; a.problem = err.Error() })

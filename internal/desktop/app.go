@@ -14,6 +14,8 @@ import (
 )
 
 type app struct {
+	updates                        updateState
+	windowControls                 func(*ui.Context)
 	quota                          *quotaState
 	syncLatest                     *latestCheck
 	sessionLink                    string

@@ -94,6 +94,7 @@ func (a *app) sidebar(c *ui.Context) {
 				ui.Row(c).AlignItems(ui.Center).Gap(6).PaddingLeft(6).Children(func() {
 					ui.Row(c).Size(20, 20).Background(ui.RGB(147, 112, 221)).Radius(10)
 					ui.Text(c, "Local").Bold().TextColor(ink).FontSize(13).Grow(1)
+					a.updateButton(c)
 					if action(c, "gear", "Settings", false) {
 						a.preferences = !a.preferences
 					}

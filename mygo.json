@@ -1,8 +1,13 @@
 {
   "name": "Ravin",
   "identifier": "com.example.ravin",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "out": "build",
+  "updates": {
+    "github": "amirrezasalimi/ravin",
+    "publicKey": "EsAYGo5utfSUM4PKVsqF5HGzzRrv2EY9jApg1Yd6k9I=",
+    "deltas": 0
+  },
   "urlSchemes": ["ravin", "veyr"],
   "ios": { "minimumSystemVersion": "17.0" },
   "android": { "minSdk": 26 }
