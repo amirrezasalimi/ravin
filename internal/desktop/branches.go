@@ -53,12 +53,12 @@ func (a *app) open(id string) {
 		return
 	}
 	if a.turn != nil {
-		// ACP replay shares the prompt transport. Defer it until idle.
 		a.visit(id)
 		a.tabs[a.current].cold = true
 		if a.draft == "" {
 			a.draft = a.retryDrafts[id]
 		}
+		a.warmTab()
 		return
 	}
 	pending := &chatTab{id: id, dir: dir, draft: a.retryDrafts[id]}

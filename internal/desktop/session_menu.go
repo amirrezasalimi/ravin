@@ -374,6 +374,14 @@ func (a *app) changeSessions(op string, ids []string, value string) {
 		return
 	}
 	children := a.children
+	if op == "delete" || op == "archive" {
+		for _, id := range ids {
+			if a.activeTurns[id] != nil || op == "delete" && slices.ContainsFunc(children[id], func(child string) bool { return a.activeTurns[child] != nil }) {
+				a.notice, a.noticeUntil = "Stop the running chat first", time.Now().Add(3*time.Second)
+				return
+			}
+		}
+	}
 	removed := map[string]bool{}
 	var completed []string
 	var failure error
@@ -495,9 +503,9 @@ func (a *app) sessionCard(c *ui.Context, title, row ui.Element, r acp.Session) {
 					}
 					line("clock-circle", age)
 				}
-				if a.turn != nil && a.turn.id == r.SessionID {
+				if turn := a.activeTurns[r.SessionID]; turn != nil {
 					state := "Working"
-					if a.awaitingApproval() {
+					if a.awaitingApproval(turn) {
 						state = "Waiting for approval"
 					}
 					line("side-chat", state)

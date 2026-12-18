@@ -303,8 +303,8 @@ func (a *app) sessionList(c *ui.Context, side ui.Element) {
 					if selected == id && a.page == "" {
 						color = ink.Alpha(.8)
 					}
-					if a.turn != nil && a.turn.id == id {
-						if a.awaitingApproval() {
+					if turn := a.activeTurns[id]; turn != nil {
+						if a.awaitingApproval(turn) {
 							glyph(c, "side-chat").Size(14, 14).TextColor(ink)
 						} else {
 							ui.Spinner(c).Size(13, 13)

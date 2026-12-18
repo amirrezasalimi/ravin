@@ -22,7 +22,7 @@ func (a *app) disconnected() bool {
 }
 
 func (a *app) reconnect() {
-	if a.busy || a.resuming != nil || a.loading != nil {
+	if a.busy || len(a.activeTurns) != 0 || a.resuming != nil || a.loading != nil {
 		return
 	}
 	if a.disconnected() {
@@ -43,7 +43,7 @@ func (a *app) reconnect() {
 
 func (a *app) connect(key string) {
 	a.providerOpen = false
-	if a.busy {
+	if a.busy || len(a.activeTurns) != 0 {
 		return
 	}
 	spec, ok := acp.Providers[key]
@@ -120,7 +120,7 @@ func (a *app) connect(key string) {
 func (a *app) reloadHarness() {
 	conn, dir, id := a.connection, a.cwd, a.sid
 	spec := acp.Providers[conn.key]
-	if spec.Reload == nil || conn.h == nil || a.busy || a.turn != nil || a.resuming != nil || a.loading != nil || len(a.permissions) > 0 || a.presentation.Queue.Editing {
+	if spec.Reload == nil || conn.h == nil || a.busy || len(a.activeTurns) != 0 || a.resuming != nil || a.loading != nil || len(a.permissions) > 0 || a.presentation.Queue.Editing {
 		a.notice, a.noticeUntil = "Wait for the agent to be idle before reloading", time.Now().Add(4*time.Second)
 		return
 	}

@@ -29,6 +29,7 @@ type app struct {
 	terminals                      map[string]*terminalView
 	terminalFocused, focusTerminal bool
 	turn                           *activeTurn
+	activeTurns                    map[string]*activeTurn
 	bridge                         *bridge.Bridge
 	proposal                       *plugins.Proposal
 	reviewID                       string
@@ -196,17 +197,19 @@ func (a *app) receive(e acp.Event) {
 		return
 	}
 	var background *chatTab
-	if a.turn != nil {
-		if e.SessionID == "" {
-			e.SessionID = a.turn.id
+	if e.SessionID == "" {
+		e.SessionID = a.sid
+	}
+	if e.SessionID != a.sid {
+		turn := a.activeTurns[e.SessionID]
+		if turn == nil {
+			return
 		}
-		i := a.turnIndex()
+		i := a.chatIndex(turn.key)
 		if i < 0 {
 			return
 		}
-		if i != a.current {
-			background = &a.tabs[i]
-		}
+		background = &a.tabs[i]
 	}
 	if e.Answer != nil || e.Form != nil {
 		if e.Form != nil && e.Form.Source == "" {
@@ -334,10 +337,6 @@ func (a *app) compactSession() {
 }
 
 func (a *app) send() {
-	if a.turn != nil && !a.running(a.current) {
-		a.notice, a.noticeUntil = "Wait for the other chat to finish before sending", time.Now().Add(3*time.Second)
-		return
-	}
 	if a.tabs[a.current].kind != "" || a.disconnected() {
 		return
 	}
@@ -411,11 +410,18 @@ func (a *app) submit(prompt string, clearDraft bool) {
 }
 
 func (a *app) sendPrompt(text string, files ...acp.Attachment) {
+	if a.sid == "" || a.activeTurns[a.sid] != nil {
+		return
+	}
 	a.cancelLatest()
 	id := a.sid
 	usageRevision := a.tabs[a.current].usageRevision
 	a.history = false
 	turn := &activeTurn{key: a.tabs[a.current].key, id: id}
+	if a.activeTurns == nil {
+		a.activeTurns = make(map[string]*activeTurn)
+	}
+	a.activeTurns[id] = turn
 	a.turn = turn
 	a.asking, a.busy, a.problem = true, true, ""
 	a.receive(acp.Event{Role: "You", Text: text})

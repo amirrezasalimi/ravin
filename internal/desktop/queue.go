@@ -26,44 +26,32 @@ type activeTurn struct {
 // and pointers can both change when tabs are reordered, added or closed.
 func (a *app) updateTurn(turn *activeTurn, apply func()) {
 	a.update(func() {
-		if turn != a.turn {
+		if a.activeTurns[turn.id] != turn {
 			return
 		}
-		if a.running(a.current) {
+		if a.turn == turn {
 			apply()
 			return
 		}
-		i := a.turnIndex()
+		i := a.chatIndex(turn.key)
 		if i < 0 {
 			return
 		}
 		current, dir := a.current, a.cwd
+		busy, turns := a.busy, a.turns
 		follow, focus, picker, latest := a.follow, a.focusPrompt, a.picker, a.syncLatest
 		a.switchState(i)
+		a.turns = nil
 		a.cwd, a.syncLatest = a.tabs[i].dir, nil
 		apply()
 		a.switchState(current)
+		a.busy, a.turns = busy, turns
 		a.cwd, a.follow, a.focusPrompt, a.picker, a.syncLatest = dir, follow, focus, picker, latest
-		if a.turn == nil {
-			a.warmTab()
-		}
 	})
 }
 
-func (a *app) turnIndex() int {
-	if a.running(a.current) {
-		return a.current
-	}
-	for i := range a.tabs {
-		if a.running(i) {
-			return i
-		}
-	}
-	return -1
-}
-
-func (a *app) awaitingApproval() bool {
-	if i := a.turnIndex(); i >= 0 && i != a.current {
+func (a *app) awaitingApproval(turn *activeTurn) bool {
+	if i := a.chatIndex(turn.key); i >= 0 && i != a.current {
 		return len(a.tabs[i].permissions) > 0
 	}
 	return len(a.permissions) > 0
@@ -74,6 +62,7 @@ func (a *app) finishTurn() {
 	if t == nil || !t.done || t.pending {
 		return
 	}
+	delete(a.activeTurns, t.id)
 	a.turn = nil
 	a.busy = false
 	a.permissions = nil
@@ -144,9 +133,6 @@ func (a *app) queueDo(op string) {
 }
 
 func (a *app) queueEvent(cmd queueCommand) error {
-	if a.turn != nil && !a.running(a.current) {
-		return fmt.Errorf("another chat is working")
-	}
 	tab := &a.tabs[a.current]
 	if tab.kind != "" || a.sid == "" {
 		return fmt.Errorf("queue needs an active chat")

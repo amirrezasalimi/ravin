@@ -194,8 +194,6 @@ func (a *app) content(c *ui.Context) {
 			} else {
 				ui.Column(c).Grow(1).Center().Children(func() { ui.Spinner(c).Size(18, 18).Label("Loading messages") })
 			}
-		} else if a.tabs[a.current].cold && a.turn != nil {
-			ui.Text(c, "History will load when the running prompt finishes.").TextColor(muted)
 		} else if a.turns != nil {
 			ui.Scroll(c.Key("turns")).Grow(1).MinHeight(0).FillWidth().AlignItems(ui.Center).Padding(32, 0, 24).Children(func() {
 				ui.Column(c).FillWidth().MaxWidth(t.Width + 26).Gap(t.MessageGap).Children(func() {

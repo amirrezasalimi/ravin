@@ -28,22 +28,26 @@ type MCPServer struct {
 	Env     []EnvVar `json:"env"`
 }
 type acp struct {
-	servers  []MCPServer
-	cmd      *exec.Cmd
-	input    io.WriteCloser
-	output   *bufio.Scanner
+	servers []MCPServer
+	cmd     *exec.Cmd
+	input   io.WriteCloser
+	output  *bufio.Scanner
+	pending map[string]*pendingCall
+	streams map[string]*pendingCall
+	readErr error
+	done    chan struct{}
+	closed  sync.Once
+	dead    atomic.Bool
+	mu      sync.Mutex // cancel and permission replies may run alongside a prompt
+	rpc     sync.Mutex // protects call registration, IDs and disconnect
+	id      int
+	caps    Capabilities
+	emit    func(Event)
+}
+
+type pendingCall struct {
+	*callWatch
 	incoming chan packet
-	readErr  error
-	done     chan struct{}
-	closed   sync.Once
-	dead     atomic.Bool
-	active   atomic.Pointer[callWatch]
-	mu       sync.Mutex // cancel and permission replies may run alongside a prompt
-	rpc      sync.Mutex // background resume shares the response stream with foreground calls
-	id       int
-	caps     Capabilities
-	replay   []Event
-	emit     func(Event)
 }
 
 func (spec Provider) Connect(ctx context.Context, cwd string, emit func(Event)) (Harness, error) {
@@ -63,7 +67,8 @@ func (spec Provider) Connect(ctx context.Context, cwd string, emit func(Event)) 
 	a := &acp{cmd: cmd, input: in, output: bufio.NewScanner(out), emit: emit}
 	a.servers = append([]MCPServer{}, spec.MCPServers...)
 	a.output.Buffer(nil, 32<<20)
-	a.incoming = make(chan packet, 16)
+	a.pending = make(map[string]*pendingCall)
+	a.streams = make(map[string]*pendingCall)
 	a.done = make(chan struct{})
 	go a.readLoop()
 	var init struct {
@@ -147,14 +152,12 @@ func (a *acp) Resume(id, cwd string) error {
 }
 
 func (a *acp) Load(id, cwd string) ([]Event, error) {
-	a.replay = nil
+	var events []Event
 	var result configuration
-	err := a.call("session/load", object{"sessionId": id, "cwd": cwd, "mcpServers": a.servers}, &result)
+	err := a.request("session/load", object{"sessionId": id, "cwd": cwd, "mcpServers": a.servers}, &result, func(e Event) { events = append(events, e) })
 	if err == nil {
 		a.publish(id, result)
 	}
-	events := a.replay
-	a.replay = nil
 	return events, err
 }
 
@@ -200,29 +203,54 @@ func (a *acp) Prompt(id, text string, files []Attachment) (Generation, error) {
 }
 
 func (a *acp) Cancel(id string) error {
-	if w := a.active.Load(); w != nil && w.id == id {
+	a.rpc.Lock()
+	w := a.streams[id]
+	a.rpc.Unlock()
+	if w != nil {
 		w.signal(w.cancel)
 	}
 	return a.write(object{"method": "session/cancel", "params": object{"sessionId": id}})
 }
 
-// One active call per connection. Handle interleaved agent requests before the response.
-func (a *acp) call(method string, p object, result any) (err error) {
+func (a *acp) call(method string, p object, result any) error {
+	return a.request(method, p, result, a.emit)
+}
+
+// Responses carry request IDs, but transcript updates carry only session IDs.
+// Keep one ordered stream per session, including during history replay.
+func (a *acp) request(method string, p object, result any, emit func(Event)) (err error) {
+	id, _ := p["sessionId"].(string)
+	stream := method == "session/load" || method == "session/prompt"
 	a.rpc.Lock()
-	defer a.rpc.Unlock()
 	if a.dead.Load() {
+		a.rpc.Unlock()
 		return fmt.Errorf("ACP %s: agent disconnected", method)
 	}
-	id, _ := p["sessionId"].(string)
+	if stream && a.streams[id] != nil {
+		a.rpc.Unlock()
+		return fmt.Errorf("ACP %s: session already active", method)
+	}
+	a.id++
+	number := a.id
+	key := fmt.Sprint(number)
+	w := &pendingCall{newCallWatch(id), make(chan packet, 16)}
+	a.pending[key] = w
+	if stream {
+		a.streams[id] = w
+	}
+	a.rpc.Unlock()
 	idle := 2 * time.Minute
 	if method == "session/prompt" {
 		idle = 5 * time.Minute
 	}
-	w := newCallWatch(id)
-	a.active.Store(w)
 	go w.run(idle, a.Close)
 	defer func() {
-		a.active.Store(nil)
+		a.rpc.Lock()
+		delete(a.pending, key)
+		if stream {
+			delete(a.streams, id)
+		}
+		a.rpc.Unlock()
 		close(w.stop)
 		if elapsed := <-w.finished; elapsed > 0 {
 			err = fmt.Errorf("ACP %s timed out after %s without a response: %w", method, elapsed, context.DeadlineExceeded)
@@ -230,34 +258,26 @@ func (a *acp) call(method string, p object, result any) (err error) {
 			err = fmt.Errorf("ACP %s: %w", method, err)
 		}
 	}()
-	a.id++
-	if err := a.write(object{"method": method, "params": p, "id": a.id}); err != nil {
+	if err := a.write(object{"method": method, "params": p, "id": number}); err != nil {
 		return err
 	}
-	for m := range a.incoming {
+	for m := range w.incoming {
 		switch m.Method {
 		case "session/update":
-			if m.Params.SessionID != p["sessionId"] || (method != "session/load" && method != "session/prompt") {
-				continue
-			}
-			emit := a.emit
-			if method == "session/load" {
-				emit = func(e Event) { a.replay = append(a.replay, e) }
-			}
 			u := m.Params.Update
 			if u.SessionUpdate == "tool_call" || u.SessionUpdate == "tool_call_update" {
-				emit(Event{Role: "Tool", Text: u.Title, Tool: u.toolUpdate.tool()})
+				emit(Event{SessionID: id, Role: "Tool", Text: u.Title, Tool: u.toolUpdate.tool()})
 				continue
 			}
 			var c struct{ Text string }
 			json.Unmarshal(u.Content, &c)
 			switch u.SessionUpdate {
 			case "user_message_chunk":
-				emit(Event{Role: "You", Text: c.Text, MessageID: u.MessageID})
+				emit(Event{SessionID: id, Role: "You", Text: c.Text, MessageID: u.MessageID})
 			case "agent_message_chunk":
-				emit(Event{Role: "Agent", Text: c.Text, MessageID: u.MessageID})
+				emit(Event{SessionID: id, Role: "Agent", Text: c.Text, MessageID: u.MessageID})
 			case "agent_thought_chunk":
-				emit(Event{Role: "Thought", Text: c.Text})
+				emit(Event{SessionID: id, Role: "Thought", Text: c.Text})
 			}
 		case "elicitation/create":
 			form := parseForm(m.Params.RequestedSchema)
@@ -283,22 +303,19 @@ func (a *acp) call(method string, p object, result any) (err error) {
 			a.emit(Event{SessionID: id, Role: "Question", Form: form})
 		case "session/request_permission":
 			w.signal(w.pause)
-			id := m.ID
+			requestID := m.ID
 			t := m.Params.ToolCall
-			a.emit(Event{Role: "Permission", Text: t.Title + "\n" + string(t.RawInput), Options: m.Params.Options, Answer: func(selected string) {
+			a.emit(Event{SessionID: id, Role: "Permission", Text: t.Title + "\n" + string(t.RawInput), Options: m.Params.Options, Answer: func(selected string) {
 				outcome := object{"outcome": "cancelled"}
 				if selected != "" {
 					outcome = object{"outcome": "selected", "optionId": selected}
 				}
 				w.signal(w.resume)
-				if err := a.write(object{"id": id, "result": object{"outcome": outcome}}); err != nil {
+				if err := a.write(object{"id": requestID, "result": object{"outcome": outcome}}); err != nil {
 					a.Close()
 				}
 			}})
 		case "":
-			if string(m.ID) != fmt.Sprint(a.id) {
-				continue
-			}
 			if m.Error != nil {
 				return m.Error
 			}
@@ -378,16 +395,28 @@ func (e *rpcError) Error() string {
 // Command and configuration updates may arrive after the RPC returns.
 // Keep reading while idle; preserve ordering for replay and prompt events.
 func (a *acp) readLoop() {
-	defer close(a.incoming)
-	defer a.dead.Store(true)
+	defer func() {
+		a.rpc.Lock()
+		a.dead.Store(true)
+		for _, w := range a.pending {
+			close(w.incoming)
+		}
+		a.rpc.Unlock()
+	}()
 	for a.output.Scan() {
 		var m packet
 		if err := json.Unmarshal(a.output.Bytes(), &m); err != nil {
 			a.readErr = err
 			return
 		}
+		a.rpc.Lock()
+		w := a.streams[m.Params.SessionID]
+		if m.Method == "" {
+			w = a.pending[string(m.ID)]
+		}
+		a.rpc.Unlock()
 		if m.Method == "session/update" {
-			if w := a.active.Load(); w != nil && w.id == m.Params.SessionID {
+			if w != nil {
 				select {
 				case w.activity <- struct{}{}:
 				default:
@@ -413,9 +442,17 @@ func (a *acp) readLoop() {
 		if m.Method != "" && m.Method != "session/update" && m.ID == nil {
 			continue
 		}
+		if w == nil {
+			if m.Method != "" && m.ID != nil {
+				a.write(object{"id": m.ID, "error": object{"code": -32601, "message": "No active session for request"}})
+			}
+			continue
+		}
 		select {
-		case a.incoming <- m:
+		case w.incoming <- m:
+		case <-w.stop:
 		case <-a.done:
+			a.readErr = context.Canceled
 			return
 		}
 	}

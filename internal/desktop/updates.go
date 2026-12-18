@@ -127,7 +127,7 @@ func (a *app) aboutSettings(c *ui.Context) {
 	case u.ready:
 		title, detail, button = "Ravin "+u.release.version+" is ready", "Restart to finish updating.", "Restart"
 		do = func() { mygo.App.Relaunch() }
-		if a.busy || a.turn != nil {
+		if a.busy || len(a.activeTurns) != 0 {
 			detail, do = "Wait for the agent to finish before restarting.", nil
 		}
 	case u.installing:
@@ -375,7 +375,7 @@ func (a *app) updateDialog(c *ui.Context) {
 		switch {
 		case u.ready:
 			title, button, hint = "Update installed", "Restart", "Ravin will restart to finish updating."
-			if a.busy || a.turn != nil {
+			if a.busy || len(a.activeTurns) != 0 {
 				disabled, hint = true, "Wait for the agent to finish."
 			}
 		case u.installing:

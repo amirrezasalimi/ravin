@@ -6,7 +6,7 @@ Ravin connects to coding agents through the Agent Client Protocol (ACP). OpenCod
 
 Drag a tab onto another to reorder it. Middle-click to close a tab, or right-click to close that tab, the others, or all tabs on either side. Closing the last tab opens a new chat. With a tab focused, use Left and Right to switch tabs or Home and End to jump to the first or last tab.
 
-While a prompt runs, you can switch sessions, draft a new chat, reorder tabs, and close other tabs. The working tab stays open, including during bulk closes. Return to it to answer requests or stop the prompt. Ravin runs one prompt at a time.
+While a prompt runs, you can send messages in other chats, including split panes and new sessions. Each session runs one prompt at a time and has its own queue, requests, and Stop button. Working tabs stay open, including during bulk closes.
 
 ## Updates
 
@@ -91,7 +91,7 @@ Use `-agent <id>` to select a registered ACP adapter. The first bundled adapter 
 
 Type `/` to browse the agent's advertised commands and skills. In a blank tab this starts an ACP session for command discovery. Click a suggestion or use ↑/↓ and Tab, then add arguments and submit. Escape dismisses suggestions. Ravin sends the slash prompt to the agent as text.
 
-During a reply, submit another message to queue it. Expand **Queued** above the composer and hover a row to reorder, edit, remove, steer or interrupt. **⌘Enter** steers the newest item (with ⌘Enter-to-send enabled, clear the draft first). OpenCode runs one prompt at a time, so Steer sends next; Interrupt stops the reply first. Stop pauses pending messages. Change the default under **General → During a response**. The [Lua queue](plugins.md#message-queue) is per chat, survives plugin reloads and clears on tab close or quit.
+During a reply, submit another message in the same chat to queue it. Expand **Queued** above the composer and hover a row to reorder, edit, remove, steer or interrupt. **⌘Enter** steers the newest item (with ⌘Enter-to-send enabled, clear the draft first). In OpenCode, Steer sends next; Interrupt stops the reply first. Stop pauses pending messages. Change the default under **General → During a response**. The [Lua queue](plugins.md#message-queue) is per chat, survives plugin reloads and clears on tab close or quit.
 
 - **`/compact`** asks OpenCode to summarize the active chat while idle. Expand **Context compacted** in the transcript to read the summary when available. Running and failed compactions also appear in the chat, including those started by OpenCode.
 - **Model picker → Compact model** sets `agents.compaction.model` in your global OpenCode configuration for manual and automatic summaries. **Use chat model** removes that override. Project settings can take precedence. Provider-native compaction uses the provider’s own mechanism.

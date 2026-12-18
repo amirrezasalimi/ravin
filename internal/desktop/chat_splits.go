@@ -393,7 +393,7 @@ func (a *app) tabBadge(c *ui.Context, t chatTab) {
 // transcript and composer against their own draft, permissions and list.
 func (a *app) chatPane(c *ui.Context, i int) {
 	if i != a.current {
-		current, dir, p := a.current, a.cwd, a.presentation
+		current, dir, p, busy := a.current, a.cwd, a.presentation, a.busy
 		follow, focus, picker, latest := a.follow, a.focusPrompt, a.picker, a.syncLatest
 		a.switchState(i)
 		a.cwd, a.follow, a.focusPrompt, a.picker, a.syncLatest = a.tabs[i].dir, false, false, "", nil
@@ -410,7 +410,7 @@ func (a *app) chatPane(c *ui.Context, i int) {
 			}
 			a.passiveChat = false
 			a.switchState(current)
-			a.cwd, a.presentation = dir, p
+			a.cwd, a.presentation, a.busy = dir, p, busy
 			a.follow, a.focusPrompt, a.picker, a.syncLatest = follow, focus, picker, latest
 		}()
 	}

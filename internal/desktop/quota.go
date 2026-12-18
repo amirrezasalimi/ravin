@@ -217,7 +217,7 @@ func (a *app) quotaAccounts(c *ui.Context, q *quotaState, spec acp.Provider) {
 			}
 		}
 	})
-	disabled := a.busy || q.loading || a.resuming != nil || a.loading != nil || a.turn != nil
+	disabled := a.busy || q.loading || a.resuming != nil || a.loading != nil || len(a.activeTurns) != 0
 	draw := func() {
 		for i, account := range q.data.Accounts {
 			row := c.Key(i)

@@ -140,7 +140,9 @@ func (a *app) tabsLocked() bool {
 }
 
 func (a *app) running(i int) bool {
-	return a.turn != nil && a.tabs[i].key == a.turn.key
+	t := &a.tabs[i]
+	turn := a.activeTurns[t.id]
+	return turn != nil && turn.key == t.key
 }
 
 func (a *app) newTab() {
@@ -161,6 +163,7 @@ func (a *app) activate(i int) {
 }
 
 func (a *app) switchState(i int) {
+	locked := a.tabsLocked()
 	old := &a.tabs[a.current]
 	old.draft = a.draft
 	old.messages = a.messages
@@ -168,6 +171,8 @@ func (a *app) switchState(i int) {
 	t := &a.tabs[i]
 	a.current = i
 	a.sid, a.draft, a.messages = t.id, t.draft, t.messages
+	a.turn = a.activeTurns[t.id]
+	a.busy = locked || a.turn != nil
 	a.permissions, a.asking, a.problem = t.permissions, t.asking, t.problem
 }
 

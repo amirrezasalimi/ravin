@@ -164,9 +164,7 @@ func (a *app) composer(c *ui.Context) {
 					editing := a.presentation.Queue.Editing
 					queueing := a.running(a.current) && a.queueMode() != "Off" && a.hasPrompt()
 					stop := a.asking && !queueing && !editing
-					if a.turn != nil && !a.running(a.current) {
-						label = "Waiting for " + a.title(a.turn.id) + " to finish"
-					} else if editing {
+					if editing {
 						label = "Save to queue"
 					} else if queueing {
 						label = a.queueMode() + " message"
