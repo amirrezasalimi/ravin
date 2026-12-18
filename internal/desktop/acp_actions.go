@@ -13,7 +13,7 @@ func (a *app) acpCapabilities() props {
 	spec := acp.Providers[a.key]
 	return props{"list": a.caps.List, "load": a.caps.Load, "fork": a.caps.Fork,
 		"quota": spec.Quota != nil, "activateAccount": spec.ActivateAccount != nil, "renameAccount": spec.RenameAccount != nil,
-		"resume": a.caps.Resume, "history": spec.History != nil, "usage": spec.Usage != nil,
+		"resume": a.caps.Resume, "steer": a.caps.Steer, "history": spec.History != nil, "usage": spec.Usage != nil,
 		"models": spec.Models != nil, "edit": a.editor != nil, "manage": spec.Manage != nil}
 }
 

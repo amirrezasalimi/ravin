@@ -138,8 +138,20 @@ func (a *app) toggleFiles() {
 	}
 }
 
+const interruptHint = "Press Esc again to interrupt"
+
 func (a *app) shortcuts(c *ui.Context) {
-	if a.dialog != "" || a.renaming != "" || a.previewImage != nil || a.lightbox != "" || a.updates.open {
+	modal := a.dialog != "" || a.renaming != "" || a.previewImage != nil || a.lightbox != "" || a.updates.open
+	canInterrupt := a.asking && a.turn != nil && !a.turn.pending && !a.turn.stopped &&
+		!a.preferences && !a.workOpen && !a.addOpen && a.picker == "" && len(a.permissions) == 0 &&
+		!modal && !a.palette && !a.terminalFocused && !a.presentation.Queue.Editing && len(a.marked) == 0
+	if a.interruptTurn != nil && (!canInterrupt || a.interruptTurn != a.turn || a.notice != interruptHint || !c.Now().Before(a.interruptUntil)) {
+		a.interruptTurn = nil
+		if a.notice == interruptHint {
+			a.notice = ""
+		}
+	}
+	if modal {
 		return
 	}
 	if len(a.marked) > 0 && c.Shortcut(0, ui.KeyEscape) {
@@ -161,8 +173,18 @@ func (a *app) shortcuts(c *ui.Context) {
 		p.queued = ""
 		return
 	}
-	if a.opts.Escape && a.asking && !a.preferences && !a.workOpen && !a.addOpen && a.picker == "" && len(a.permissions) == 0 && c.Shortcut(0, ui.KeyEscape) {
-		a.stop()
+	if canInterrupt && c.Shortcut(0, ui.KeyEscape) && !c.ShortcutRepeated() {
+		if a.opts.Escape || a.interruptTurn == a.turn {
+			a.interruptTurn = nil
+			if a.notice == interruptHint {
+				a.notice = ""
+			}
+			a.stop()
+		} else {
+			a.interruptTurn, a.interruptUntil = a.turn, c.Now().Add(time.Second)
+			a.notice, a.noticeUntil = interruptHint, time.Now().Add(time.Second)
+		}
+		return
 	}
 	if c.Shortcut(ui.Super, ui.KeyB) {
 		a.hidden = !a.hidden

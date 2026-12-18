@@ -17,6 +17,7 @@ import (
 type activeTurn struct {
 	key                    int
 	id                     string
+	steered                map[string]bool
 	done, stopped, pending bool
 	err                    error
 }
@@ -159,7 +160,8 @@ func (a *app) queueEvent(cmd queueCommand) error {
 	if ready && !a.busy && (cmd.Op == "submit" || cmd.Op == "resume" || cmd.Op == "finish") && !a.modelReady() {
 		ready = false
 	}
-	steer, canSteer := a.h.(acp.Steerer)
+	steer := acp.Providers[a.key].Steer
+	canSteer := a.caps.Steer && steer != nil
 	if (cmd.Op == "interrupt" || cmd.Op == "steer" || cmd.Op == "submit") && a.turn != nil && (a.turn.pending || a.turn.stopped) {
 		return nil
 	}
@@ -226,14 +228,14 @@ func (a *app) queueEvent(cmd queueCommand) error {
 		return nil
 	}
 	if effect.Steer != nil {
-		turn, id := a.turn, a.sid
+		turn, id, dir := a.turn, a.sid, a.cwd
 		if !canSteer || turn == nil || !a.asking {
 			a.queueDo("steerFailed")
 			return nil
 		}
 		turn.pending = true
 		go func() {
-			err := steer.Steer(id, text)
+			messageID, err := steer(a.ctx, dir, id, text)
 			a.updateTurn(turn, func() {
 				turn.pending = false
 				if err != nil {
@@ -241,7 +243,14 @@ func (a *app) queueEvent(cmd queueCommand) error {
 					a.queueDo("steerFailed")
 				} else {
 					a.queueDo("steered")
-					a.receive(acp.Event{Role: "You", Text: text})
+					// ACP may echo the user message before or after the inbox receipt.
+					if turn.steered == nil {
+						turn.steered = make(map[string]bool)
+					}
+					if !hasUserMessage(a.messages, messageID) {
+						a.receive(acp.Event{SessionID: id, MessageID: messageID, Role: "You", Text: text})
+						turn.steered[messageID] = true
+					}
 				}
 				a.finishTurn()
 			})
@@ -252,4 +261,13 @@ func (a *app) queueEvent(cmd queueCommand) error {
 		a.queueDo("failed")
 	}
 	return nil
+}
+
+func hasUserMessage(messages []acp.Event, id string) bool {
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i].Role == "You" && messages[i].MessageID == id {
+			return true
+		}
+	}
+	return false
 }

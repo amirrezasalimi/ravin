@@ -87,6 +87,9 @@ func (spec Provider) Connect(ctx context.Context, cwd string, emit func(Event)) 
 	a.caps = Capabilities{List: c.SessionCapabilities.List != nil, Load: c.LoadSession, Fork: c.SessionCapabilities.Fork != nil, Resume: c.SessionCapabilities.Resume != nil}
 	a.caps.Image = c.PromptCapabilities.Image
 	a.caps.EmbeddedContext = c.PromptCapabilities.EmbeddedContext
+	if spec.canSteer != nil {
+		a.caps.Steer = spec.canSteer(ctx, cwd)
+	}
 	return a, nil
 }
 

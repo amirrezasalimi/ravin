@@ -142,7 +142,7 @@ local function dispatch(e)
       out.draft=m
     end
   elseif op=='steer' or op=='interrupt' then
-    if op=='steer' and e.asking and e.canSteer and not m.files then
+    if op=='steer' and e.asking and e.canSteer and not (m.files and m.files[1]) then
       q.steering=m.id
       out.steer=m
     else

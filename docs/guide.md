@@ -91,7 +91,11 @@ Use `-agent <id>` to select a registered ACP adapter. The first bundled adapter 
 
 Type `/` to browse the agent's advertised commands and skills. In a blank tab this starts an ACP session for command discovery. Click a suggestion or use ↑/↓ and Tab, then add arguments and submit. Escape dismisses suggestions. Ravin sends the slash prompt to the agent as text.
 
-During a reply, submit another message in the same chat to queue it. Expand **Queued** above the composer and hover a row to reorder, edit, remove, steer or interrupt. **⌘Enter** steers the newest item (with ⌘Enter-to-send enabled, clear the draft first). In OpenCode, Steer sends next; Interrupt stops the reply first. Stop pauses pending messages. Change the default under **General → During a response**. The [Lua queue](plugins.md#message-queue) is per chat, survives plugin reloads and clears on tab close or quit.
+Press **Esc twice** within one second to stop the focused chat. To stop on the first press, enable **General → Stop with a single Esc**.
+
+During a reply, submit another message in the same chat to queue it. Expand **Queued** above the composer and hover a row to reorder, edit, remove, steer or interrupt. **⌘Enter** steers the newest item (with ⌘Enter-to-send enabled, clear the draft first). Change the default under **General → During a response**.
+
+**Steer** sends text to OpenCode before its next model call without stopping the current task. Ravin checks the installed OpenCode version and the service’s steering support when connecting. If either check fails, or the message has attachments, Steer moves it to the front of the queue instead. **Interrupt** stops the reply first. **Stop** pauses pending messages. The [Lua queue](plugins.md#message-queue) is per chat, survives plugin reloads and clears on tab close or quit.
 
 - **`/compact`** asks OpenCode to summarize the active chat while idle. Expand **Context compacted** in the transcript to read the summary when available. Running and failed compactions also appear in the chat, including those started by OpenCode.
 - **Model picker → Compact model** sets `agents.compaction.model` in your global OpenCode configuration for manual and automatic summaries. **Use chat model** removes that override. Project settings can take precedence. Provider-native compaction uses the provider’s own mechanism.

@@ -20,6 +20,43 @@ local function modelID(m)
   end
 end
 
+function operations.canSteer(_,run,json)
+  local version=run({'--version'})
+  if not version then return false end
+  version=version:gsub('^%s*opencode%s+','')
+  if not version:match('^%s*v?2%.%d+%.%d+') then return false end
+  -- V2 builds may expose different inbox APIs. Check the connected service
+  -- once, without submitting a message or relying on a guessed minor version.
+  local raw=run({'api','get','/openapi.json'})
+  if not raw then return false end
+  local api=json.decode(raw)
+  local delivery=api
+  for _,key in ipairs({'paths','/api/session/{sessionID}/prompt','post','requestBody',
+    'content','application/json','schema','properties','delivery'}) do
+    delivery=delivery[key]
+    if type(delivery)~='table' then return false end
+  end
+  local schemas=(api.components or {}).schemas or {}
+  for _,option in ipairs(delivery.anyOf or {delivery}) do
+    local ref=option['$ref']
+    local schema=ref and schemas[ref:match('^#/components/schemas/(.+)$')] or option
+    for _,mode in ipairs(schema.enum or {}) do
+      if mode=='steer' then return true end
+    end
+  end
+  return false
+end
+
+function operations.steer(req,run,json)
+  local body=json.encode({text=req.text,delivery='steer'})
+  local raw,err=run({'api','post',session(req.id)..'/prompt','--data',body})
+  assert(raw,err)
+  local item=json.decode(raw).data
+  assert(item and item.type=='user' and item.sessionID==req.id and item.delivery=='steer'
+    and type(item.id)=='string' and item.id~='','invalid steering receipt')
+  return item.id
+end
+
 function operations.compact(req,run,json)
   local raw,err=run({'api','post',session(req.id)..'/compact','--data','{}'})
   assert(raw,err)

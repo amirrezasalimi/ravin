@@ -16,6 +16,8 @@ type Provider struct {
 	RenameAccount   func(context.Context, string, string, string) error
 	CompactModel    func(*string) (string, error)
 	Compact         func(context.Context, string, string) (time.Time, error)
+	canSteer        func(context.Context, string) bool
+	Steer           func(ctx context.Context, dir, sessionID, text string) (messageID string, err error)
 	Reload          func(context.Context, string) error
 	Manage          func(context.Context, string, string, string, string) ([]Session, error)
 	MCPServers      []MCPServer
@@ -85,7 +87,7 @@ type Usage struct {
 	Model      string
 	Reported   bool
 }
-type Capabilities struct{ List, Load, Fork, Resume, Image, EmbeddedContext bool }
+type Capabilities struct{ List, Load, Fork, Resume, Image, EmbeddedContext, Steer bool }
 type Turn struct{ ID, Text string }
 type Editor interface {
 	Turns(sessionID string) ([]Turn, error)
@@ -115,11 +117,6 @@ type Event struct {
 	Role, Text   string
 	Options      []Option
 	Answer       func(string)
-}
-
-// Optional: only adapters that support injecting a message into a running turn.
-type Steerer interface {
-	Steer(sessionID, text string) error
 }
 
 type Harness interface {

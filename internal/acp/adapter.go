@@ -52,6 +52,19 @@ func scriptedProvider(key, command string, spec plugins.Adapter) Provider {
 			return a.call(ctx, dir, "renameAccount", object{"id": id, "label": label}, &ok)
 		}
 	}
+	if slices.Contains(spec.Operations, "steer") && slices.Contains(spec.Operations, "canSteer") {
+		p.canSteer = func(ctx context.Context, dir string) bool {
+			ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+			defer cancel()
+			var supported bool
+			return a.call(ctx, dir, "canSteer", nil, &supported) == nil && supported
+		}
+		p.Steer = func(ctx context.Context, dir, id, text string) (string, error) {
+			var messageID string
+			err := a.call(ctx, dir, "steer", object{"id": id, "text": text}, &messageID)
+			return messageID, err
+		}
+	}
 	if slices.Contains(spec.Operations, "compact") {
 		p.Compact = func(ctx context.Context, dir, id string) (time.Time, error) {
 			var created int64

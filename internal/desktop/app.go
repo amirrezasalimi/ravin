@@ -29,6 +29,8 @@ type app struct {
 	terminals                      map[string]*terminalView
 	terminalFocused, focusTerminal bool
 	turn                           *activeTurn
+	interruptTurn                  *activeTurn
+	interruptUntil                 time.Time
 	activeTurns                    map[string]*activeTurn
 	bridge                         *bridge.Bridge
 	proposal                       *plugins.Proposal
@@ -199,6 +201,9 @@ func (a *app) receive(e acp.Event) {
 	var background *chatTab
 	if e.SessionID == "" {
 		e.SessionID = a.sid
+	}
+	if turn := a.activeTurns[e.SessionID]; turn != nil && e.Role == "You" && turn.steered[e.MessageID] {
+		return
 	}
 	if e.SessionID != a.sid {
 		turn := a.activeTurns[e.SessionID]

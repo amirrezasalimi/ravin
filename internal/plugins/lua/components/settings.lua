@@ -38,7 +38,7 @@ ravin.component('settingsControls',function(ctx)
         end)
       }),
       toggle('compact','Compact mode','Hide tool activity in chats.'),
-      toggle('escape','Stop agent with Escape','When no dialog or menu is open.')
+      toggle('escape','Stop with a single Esc','Otherwise, press Esc twice within one second.')
     })
   elseif ctx.section=='Appearance' then
     return ui.group({
