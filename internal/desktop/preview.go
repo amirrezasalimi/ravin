@@ -363,6 +363,8 @@ func Run() {
 
 func (a *app) readmePreview() {
 	a.cwd, a.ref = "/workspace/relay", "main"
+	a.tabs[0].access = accessState{id: a.sid, mode: "supervised"}
+	a.draft = "Add a test for the delay cap in " + a.tabs[0].inlineLabel(completion{section: 1, label: "retry.test.ts", icon: documentIcon("retry.test.ts"), text: "@src/webhooks/retry.test.ts"})
 	a.tabs[0].dir = a.cwd
 	a.tabs[0].usage = acp.Usage{Used: 32800, Size: 128000, Reported: true}
 	a.pinned["1"], a.pinned["2"] = true, true
@@ -401,7 +403,7 @@ func (a *app) readmePreview() {
 		{Role: "Agent", Text: "Every failed webhook waited **exactly 5 seconds**, so they all retried at once.\n\nI switched `retry.ts` to **exponential backoff with jitter**. Each webhook now picks a random delay, with a ceiling that doubles on each retry up to 30 seconds.\n\n```ts\nconst MAX_DELAY = 30_000\n\nfunction retryDelay(attempt: number) {\n  const ceiling = Math.min(1000 * 2 ** attempt, MAX_DELAY)\n  return Math.floor(Math.random() * ceiling)\n}\n```\n\n**All 18 tests passed**, including the delay cap and the existing retry limit."},
 	}
 	a.windowControls = trafficLights(nil)
-	img := ui.Render(a.view, 1120, 706, 2)
+	img := ui.Render(a.view, 1120, 740, 2)
 	if a.scriptError != "" {
 		panic(a.scriptError)
 	}
