@@ -521,6 +521,9 @@ func (a *app) filePane(c *ui.Context) {
 						data := props{"path": path, "directory": e.IsDir(), "name": e.Name()}
 						open := false
 						row := ui.Column(c.Key(path)).FillWidth()
+						if !e.IsDir() {
+							row.Drag(draggedFile(path))
+						}
 						row.ContextMenu(func(m *ui.Menu) { a.pluginMenu(c, m, "file", data) })
 						row.Children(func() {
 							a.surface(c, "fileRow", data, func() {

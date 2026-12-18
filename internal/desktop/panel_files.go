@@ -33,6 +33,8 @@ type panelDocument struct {
 	imageBytes                        int
 	changed                           bool
 	image                             *ui.Bitmap
+	video                             bool
+	gifData                           []byte
 	entries                           []os.DirEntry
 	original, problem, filter         string
 	preview, loading, saving, confirm bool
@@ -91,6 +93,8 @@ func documentIcon(name string) string {
 		return "file-text"
 	case ".png", ".jpg", ".jpeg", ".gif", ".webp":
 		return "file-image"
+	case ".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi", ".mpg", ".mpeg", ".ogv", ".3gp":
+		return "file-video"
 	case ".json", ".csv", ".toml", ".yaml":
 		return "file-data"
 	}
@@ -227,6 +231,10 @@ func (a *app) watchDocument(c *ui.Context, t *panelTab) {
 }
 
 func (d *panelDocument) read(dir, path string, previous os.FileInfo) error {
+	return d.readMedia(dir, path, previous, false)
+}
+
+func (d *panelDocument) readMedia(dir, path string, previous os.FileInfo, thumbnail bool) error {
 	rel, err := filepath.Rel(dir, path)
 	if err != nil {
 		return err
@@ -256,6 +264,9 @@ func (d *panelDocument) read(dir, path string, previous os.FileInfo) error {
 		return err
 	}
 	if info.IsDir() {
+		if thumbnail {
+			return fmt.Errorf("Not a media file")
+		}
 		d.entries, err = f.ReadDir(-1)
 		slices.SortFunc(d.entries, func(x, y os.DirEntry) int {
 			if x.IsDir() != y.IsDir() {
@@ -268,6 +279,11 @@ func (d *panelDocument) read(dir, path string, previous os.FileInfo) error {
 		})
 		return err
 	}
+	if documentIcon(path) == "file-video" {
+		// The system decoder streams from disk, independent of the editor limit.
+		d.video = true
+		return nil
+	}
 	if documentIcon(path) == "file-image" {
 		if info.Size() > 32<<20 {
 			return fmt.Errorf("Image exceeds 32 MiB")
@@ -279,9 +295,17 @@ func (d *panelDocument) read(dir, path string, previous os.FileInfo) error {
 		img := draftFile{}
 		img.PNG = data
 		d.imageBytes = len(data)
-		d.image = img.bitmap(3000)
+		imageSize := 3000
+		if thumbnail {
+			imageSize = 480
+		}
+		d.image = img.bitmap(imageSize)
 		if d.image == nil {
 			return fmt.Errorf("Unsupported or oversized image")
+		}
+		if !thumbnail && strings.EqualFold(filepath.Ext(path), ".gif") && playableGIF(data) {
+			d.gifData, d.video = data, true
+			d.image = nil
 		}
 		return nil
 	}
@@ -362,7 +386,9 @@ func (a *app) documentPanel(c *ui.Context, side string, t *panelTab) {
 		d = t.view
 	}
 	if d.loading {
-		ui.Spinner(c).Size(16, 16).Label("Loading")
+		ui.Box(c.Key("loading")).Fill().Center().Children(func() {
+			ui.Spinner(c).Size(18, 18).Label("Loading")
+		})
 		return
 	}
 	if t.Kind == "files" && a.update != nil {
@@ -378,6 +404,12 @@ func (a *app) documentPanel(c *ui.Context, side string, t *panelTab) {
 		}
 	}()
 	rel, _ := filepath.Rel(a.cwd, t.Key)
+	imageFile := d.image != nil || d.gifData != nil
+	if imageFile && side == "right" && !a.terminalFocused && a.dialog == "" && !a.palette && !a.preferences && a.previewImage == nil && a.lightbox == "" {
+		if (c.Shortcut(ui.Ctrl, ui.KeyC) || c.Shortcut(ui.Super, ui.KeyC)) && !c.ShortcutRepeated() {
+			a.copyImage(t.Key)
+		}
+	}
 	data := props{"path": t.Key, "relative": rel, "side": side, "kind": t.Kind, "dirty": t.dirty()}
 	a.surface(c, "fileViewerHeader", data, func() {
 		bar := ui.Row(c.Key("tools")).FillWidth().Height(40).PaddingX(4).Gap(2).AlignItems(ui.Center)
@@ -464,6 +496,9 @@ func (a *app) documentPanel(c *ui.Context, side string, t *panelTab) {
 			more.Children(func() { glyph(c, "more-horizontal").TextColor(muted) })
 			more.Menu(func(m *ui.Menu) {
 				if file {
+					if imageFile && m.Item("Copy image").Icon(menuIcon("copy")).Chosen() {
+						a.copyImage(t.Key)
+					}
 					if m.Item("Parent folder").Icon(menuIcon("folder")).Chosen() {
 						a.openDocument(side, filepath.Dir(t.Key))
 					}
@@ -529,6 +564,9 @@ func (a *app) documentPanel(c *ui.Context, side string, t *panelTab) {
 					}
 					row := props{"name": e.Name(), "path": path, "directory": e.IsDir()}
 					r := ui.Column(c.Key(path)).FillWidth()
+					if !e.IsDir() {
+						r.Drag(draggedFile(path))
+					}
 					r.ContextMenu(func(m *ui.Menu) {
 						if m.Item("Open in other split").Chosen() {
 							other := "left"
@@ -554,13 +592,21 @@ func (a *app) documentPanel(c *ui.Context, side string, t *panelTab) {
 					})
 				}
 			})
+		case d.video:
+			a.videoPanel(c, t.Key, d)
 		case d.image != nil:
+			draw := func() {
+				ui.Image(c.Key(t.Key), d.image).Fill().Fit(ui.Contain).Label("Image " + t.Title)
+				mediaDrag(c, t.Key)
+			}
 			if d.zoom == 0 {
-				ui.Image(c, d.image).Fill().Fit(ui.Contain)
+				ui.Box(c.Key("fit")).Fill().Children(draw)
 				return
 			}
 			w, h := d.image.Size()
-			ui.ScrollBoth(c.Key("zoom")).Fill().Children(func() { ui.Image(c, d.image).Size(float32(w)*d.zoom, float32(h)*d.zoom) })
+			ui.ScrollBoth(c.Key("zoom")).Fill().Children(func() {
+				ui.Box(c.Key("scaled")).Size(float32(w)*d.zoom, float32(h)*d.zoom).Children(draw)
+			})
 		case d.code == nil && d.prose == nil:
 			return
 		case t.Kind == "history":

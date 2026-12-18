@@ -72,6 +72,19 @@ func (a *app) composer(c *ui.Context) {
 		anchor := ui.Row(c).FillWidth().MinHeight(49).Radius(25).Background(windowBG.Alpha(.45)).Border(1, edge).Padding(8, 9).Gap(8).AlignItems(ui.Center)
 		var input ui.Element
 		tab.files.addPaths(anchor.DroppedFiles())
+		if !a.passiveChat {
+			if _, over := ui.DragOver[draggedFile](anchor); over {
+				anchor.Border(1, c.Theme().Accent)
+			}
+			if file, ok := ui.Drop[draggedFile](anchor); ok {
+				tab.files.addPaths([]string{string(file)})
+			}
+			if panel, ok := ui.Drop[draggedPanel](anchor); ok && panel.tab.Kind == "files" {
+				if d := panel.tab.view; d != nil && d.info != nil && d.info.Mode().IsRegular() {
+					tab.files.addPaths([]string{panel.tab.Key})
+				}
+			}
+		}
 		var menu *commandMenu
 		anchor.Children(func() {
 			a.component(c, "composer", nil, parts{

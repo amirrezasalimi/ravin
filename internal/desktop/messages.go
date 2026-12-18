@@ -275,7 +275,14 @@ func (a *app) message(c *ui.Context, i int, m acp.Event, streaming, bubble bool)
 			markup.options.Theme = &markup.theme
 			markup.options.OnLink = a.messageLink(c)
 			markup.options.CodeBlock, markup.options.Block = a.codeRenderer(), a.blockRenderer()
+			var media messageMedia
+			if strings.Contains(markup.linked, ".") {
+				markup.options.Block = media.renderer(a, markup.options.Block)
+			}
 			render(c, markup.linked, &markup.options).FillWidth().Selectable()
+			for _, path := range media.trailing {
+				a.mediaCard(c, path)
+			}
 		})
 	}
 	if a.asking && !a.reducedMotion {

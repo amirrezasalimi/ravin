@@ -54,7 +54,7 @@ func messagePath(dir, raw string) (string, int) {
 			switch ext {
 			case ".txt", ".md", ".markdown", ".csv", ".log", ".svg", ".png", ".webp", ".gif", ".jpg", ".jpeg", ".lock", ".ini", ".toml", ".yaml", ".yml", ".json":
 			default:
-				if editor.LanguageFor(name) == nil {
+				if documentIcon(name) != "file-video" && editor.LanguageFor(name) == nil {
 					return "", 0
 				}
 			}
