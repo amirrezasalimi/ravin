@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"ravin/internal/acp"
 )
@@ -15,6 +16,7 @@ type selection struct {
 }
 
 type savedTab struct {
+	Zoom      int `json:",omitempty"`
 	Kind, Ref string
 	ID, Dir   string
 	Choice    selection
@@ -32,7 +34,7 @@ func (t *chatTab) saveDraft(text string) *savedDraft {
 	if text == "" && len(t.chips) == 0 && len(t.files.active) == 0 {
 		return nil
 	}
-	return &savedDraft{Text: text, Chips: slices.Clone(t.chips), Files: t.files.resolve(t.files.active, text)}
+	return &savedDraft{Text: text, Chips: slices.Clone(t.chips), Files: t.files.resolve(t.files.active, t.withContext(text))}
 }
 
 func (t *chatTab) restoreDraft(d *savedDraft) {
@@ -49,6 +51,9 @@ func (t *chatTab) restoreDraft(d *savedDraft) {
 		}
 		t.files.active = append(t.files.active, f.Marker)
 		t.files.items[f.Marker] = &draftFile{Attachment: f}
+		if strings.HasPrefix(f.Marker, "[@") && strings.Contains(t.draft, f.Marker) {
+			t.draft = strings.ReplaceAll(t.draft, f.Marker, t.selectionLabel(f.Marker))
+		}
 	}
 }
 
@@ -115,7 +120,7 @@ func (a *app) snapshotWorkspace() {
 		if i == a.current {
 			text = a.draft
 		}
-		w.Tabs = append(w.Tabs, savedTab{Kind: t.kind, Ref: t.ref, ID: t.id, Dir: t.dir, Choice: t.choice, Draft: t.saveDraft(text), Panels: t.panels.snapshot()})
+		w.Tabs = append(w.Tabs, savedTab{Kind: t.kind, Ref: t.ref, ID: t.id, Dir: t.dir, Choice: t.choice, Draft: t.saveDraft(text), Panels: t.panels.snapshot(), Zoom: t.zoom})
 		if g := t.group; g != nil && g.focus == t.key {
 			tree := a.saveSplit(g.root)
 			tree.Tab = len(w.Tabs) - 1
@@ -155,6 +160,7 @@ func (a *app) restoreWorkspace(conn *connection) {
 		}
 		tab := chatTab{kind: t.Kind, ref: t.Ref, key: len(conn.tabs), id: t.ID, dir: t.Dir, cold: t.ID != "", choice: t.Choice, panels: a.restorePanels(t.Dir, t.Panels)}
 		tab.restoreDraft(t.Draft)
+		tab.zoom = clampZoom(t.Zoom)
 		conn.tabs = append(conn.tabs, tab)
 	}
 	if len(conn.tabs) == 0 {

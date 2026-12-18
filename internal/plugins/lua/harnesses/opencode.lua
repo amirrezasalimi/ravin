@@ -20,6 +20,45 @@ local function modelID(m)
   end
 end
 
+-- Only replace known session presets. Never flatten custom rules or edit
+-- the project/global configuration. The service enforces every decision.
+function operations.sessionAccess(req,run,json)
+  local schema=json.decode(assert(run({'api','get','/openapi.json'})))
+  local node=schema
+  for _,k in ipairs({'paths','/api/session/{sessionID}','patch','requestBody','content','application/json','schema','properties','permissions'}) do
+    node=type(node)=='table' and node[k]
+    assert(node,'Session permissions unavailable')
+  end
+  local function rules(shell,edit)
+    return {{action='shell',resource='*',effect=shell},{action='edit',resource='*',effect=edit}}
+  end
+  local modes={supervised=rules('ask','ask'),edits=rules('ask','allow'),full=rules('allow','allow')}
+  local path=session(req.id)
+  local function read()
+    local info=get(run,json,path)
+    assert(info.id==req.id,'Unexpected permission session')
+    local list=info.permissions
+    if list==nil or next(list)==nil then return 'default' end
+    for mode,preset in pairs(modes) do
+      local match=#list==#preset
+      for i,r in ipairs(list) do
+        local p=preset[i]
+        if not p or r.action~=p.action or r.resource~=p.resource or r.effect~=p.effect then match=false end
+      end
+      if match then return mode end
+    end
+    return 'custom'
+  end
+  local current=read()
+  if req.next=='' then return current end
+  assert(current~='custom' and current==req.current,'Session permissions changed. Reopen Access to refresh.')
+  local body=req.next=='default' and '{"permissions":[]}' or json.encode({permissions=assert(modes[req.next])})
+  local raw,err=run({'api','patch',path,'--data',body})
+  assert(raw,err)
+  assert(read()==req.next,'Could not verify session permissions')
+  return req.next
+end
+
 function operations.canSteer(_,run,json)
   local version=run({'--version'})
   if not version then return false end

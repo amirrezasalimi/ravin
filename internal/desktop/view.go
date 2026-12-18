@@ -15,16 +15,21 @@ var muted = ui.RGB(151, 152, 157)
 var glass = ui.RGB(47, 48, 51)
 
 func textDirection(text string) ui.Direction {
+	dir, _ := strongDirection(text)
+	return dir
+}
+
+func strongDirection(text string) (ui.Direction, bool) {
 	for _, r := range text {
 		prop, _ := bidi.LookupRune(r)
 		switch prop.Class() {
 		case bidi.R, bidi.AL:
-			return ui.RightToLeft
+			return ui.RightToLeft, true
 		case bidi.L:
-			return ui.LeftToRight
+			return ui.LeftToRight, true
 		}
 	}
-	return ui.LeftToRight
+	return ui.LeftToRight, false
 }
 
 var appear = ui.ElementTransition{Duration: 160 * time.Millisecond, Colors: true, Enter: &ui.Motion{Y: 5, Opacity: .15}}
@@ -41,6 +46,7 @@ func (a *app) view(c *ui.Context) {
 		}
 	}()
 	a.initWorkspace()
+	defer a.applyPanelZoom(c)
 	a.preparePanels()
 	width, height := c.Size()
 	a.windowHeight, a.focused = height, c.WindowActive()
@@ -134,7 +140,7 @@ func (a *app) view(c *ui.Context) {
 					a.chatDrop(c, panel, a.tabs[a.current].key, "")
 				}
 				a.panelDrop(c, panel, "")
-				panel.Children(func() {
+				content := func() {
 					if len(a.permissions) > 0 {
 						a.content(c)
 					} else if a.preferences {
@@ -150,8 +156,15 @@ func (a *app) view(c *ui.Context) {
 						}
 						a.surface(c, screen, nil, func() { a.content(c) })
 					}
+				}
+				panel.Children(func() {
 					if chat {
+						level := &a.tabs[a.current].zoom
+						a.zoom.target(panel, level)
+						zoomContent(c, *level, content)
 						a.chatHandle(c, panel, a.current)
+					} else {
+						content()
 					}
 				})
 			}
@@ -243,18 +256,8 @@ func (a *app) content(c *ui.Context) {
 					a.questionPanel(c.Key(fmt.Sprintf("question:%p", p.Form)), p.Form)
 					return
 				}
-				ui.Column(c).Background(glass).Radius(16).Padding(12).Gap(6).Children(func() {
-					ui.Scroll(c).Height(80).Children(func() { ui.Text(c, p.Text).FillWidth().Selectable().TextColor(ink) })
-					ui.Row(c).Wrap().Gap(6).Children(func() {
-						for _, o := range append(p.Options, acp.Option{Name: "Dismiss"}) {
-							if chip(c, o.Name).Clicked() {
-								go p.Answer(o.OptionID)
-								a.permissions = a.permissions[1:]
-								break
-							}
-						}
-					})
-				})
+				a.approval(c, p)
+				return
 			}
 			problem := a.problem
 			if problem == "" && p != nil {

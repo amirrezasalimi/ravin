@@ -15,6 +15,7 @@ import (
 )
 
 type chatTab struct {
+	zoom                         int
 	group                        *chatGroup
 	panels                       *panelSet
 	compactSince, compactUntil   time.Time
@@ -39,6 +40,7 @@ type chatTab struct {
 	id, draft                    string
 	messages                     []acp.Event
 	permissions                  []acp.Event
+	access                       accessState
 	asking                       bool
 	problem                      string
 }
@@ -64,7 +66,8 @@ type workspace struct {
 	launchDir, projectQuery                    string
 	providerOpen, projectOpen                  bool
 	opts                                       preferences
-	more, workOpen, addOpen                    bool
+	more, workOpen                             bool
+	work                                       workMenu
 	page, section, settingsFilter, themeFilter string
 	ref, device                                string
 	configDir                                  string
@@ -320,6 +323,27 @@ func (a *app) browse(dir string) {
 	a.entries = items
 	a.folder = dir
 	a.files = true
+}
+
+func (a *app) refreshFolder() {
+	conn, folder, cwd := a.connection, a.folder, a.cwd
+	go func() {
+		dir := folder
+		items, err := os.ReadDir(dir)
+		if os.IsNotExist(err) && dir != cwd {
+			dir = cwd
+			items, err = os.ReadDir(dir)
+		}
+		a.update(func() {
+			if a.connection != conn || a.folder != folder || a.cwd != cwd || !a.files {
+				return
+			}
+			a.folder, a.entries = dir, items
+			if err != nil {
+				a.problem = err.Error()
+			}
+		})
+	}()
 }
 
 func (a *app) addPath(path string) {

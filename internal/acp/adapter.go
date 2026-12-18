@@ -22,6 +22,15 @@ type adapter struct {
 func scriptedProvider(key, command string, spec plugins.Adapter) Provider {
 	a := adapter{key, command}
 	p := Provider{Name: spec.Name, command: command, args: spec.Args}
+	if slices.Contains(spec.Operations, "sessionAccess") {
+		p.SessionAccess = func(ctx context.Context, dir, id, current, next string) (string, error) {
+			ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+			var mode string
+			err := a.call(ctx, dir, "sessionAccess", object{"id": id, "current": current, "next": next}, &mode)
+			return mode, err
+		}
+	}
 	if slices.Contains(spec.Operations, "authFailure") {
 		p.AuthFailure = func(ctx context.Context, dir, id string, since time.Time) string {
 			ctx, cancel := context.WithTimeout(ctx, 3*time.Second)

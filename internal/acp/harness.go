@@ -9,6 +9,7 @@ import (
 )
 
 type Provider struct {
+	SessionAccess   func(ctx context.Context, dir, id, current, next string) (string, error)
 	InstallQuota    func() error
 	Quota           func(context.Context, string, string) (Quota, error)
 	ActivateAccount func(context.Context, string, string) error
@@ -96,7 +97,7 @@ type Editor interface {
 }
 
 type Session struct{ SessionID, Title, Cwd, UpdatedAt string }
-type Option struct{ Name, OptionID string }
+type Option struct{ Name, OptionID, Kind string }
 type Command struct {
 	Name, Description string
 	Input             *struct{ Hint string }

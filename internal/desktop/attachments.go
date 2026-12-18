@@ -96,7 +96,7 @@ func (d *draftFiles) prune() {
 func (d *draftFiles) resolve(keys []string, text string) []acp.Attachment {
 	var files []acp.Attachment
 	for _, key := range keys {
-		if f, ok := d.items[key]; ok && (f.Text != "" || strings.Contains(text, key)) {
+		if f, ok := d.items[key]; ok && (f.detachedText() || strings.Contains(text, key)) {
 			files = append(files, f.Attachment)
 		}
 	}
@@ -106,9 +106,11 @@ func (d *draftFiles) resolve(keys []string, text string) []acp.Attachment {
 	return files
 }
 
+func (f *draftFile) detachedText() bool { return f.Text != "" && !strings.HasPrefix(f.Marker, "[@") }
+
 func (t *chatTab) promptText(text string) string {
 	for _, key := range t.files.active {
-		if f := t.files.items[key]; f != nil && f.Text != "" {
+		if f := t.files.items[key]; f != nil && f.detachedText() {
 			if text != "" {
 				text += "\n"
 			}
@@ -170,13 +172,13 @@ func (a *app) pasteAttachment(text string) bool {
 
 func (a *app) attachmentChips(c *ui.Context, tab *chatTab) {
 	d := &tab.files
-	if len(d.active) == 0 {
+	if !slices.ContainsFunc(d.active, func(key string) bool { return !strings.HasPrefix(key, "[@") }) {
 		return
 	}
 	ui.Row(c.Key("attachments")).FillWidth().Wrap().Gap(4).Children(func() {
 		for i, key := range d.active {
 			f := d.items[key]
-			if f == nil {
+			if f == nil || strings.HasPrefix(key, "[@") {
 				continue
 			}
 			title, tip := f.Name, f.Path
@@ -279,10 +281,10 @@ func (a *app) attachmentInput(input ui.Element, tab *chatTab) {
 		if d.items[key] == nil {
 			return true
 		}
-		if d.items[key].Text != "" || strings.Contains(a.draft, key) {
+		if d.items[key].detachedText() || strings.Contains(a.draft, key) || slices.ContainsFunc(tab.chips, func(ch draftChip) bool { return ch.Inline == key && strings.Contains(a.draft, ch.Mention) }) {
 			return false
 		}
-		if at := strings.Index(d.previous, key); at >= 0 && len(d.previous) == len(a.draft)+1 {
+		if at := strings.Index(d.previous, key); at >= 0 && len(d.previous) == len(a.draft)+1 && utf8.RuneCountInString(key) == len(key) {
 			end := at + len(key) - 1
 			if a.draft[:at] == d.previous[:at] && a.draft[end:] == d.previous[end+1:] {
 				pos := utf8.RuneCountInString(a.draft[:at])

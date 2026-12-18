@@ -87,7 +87,9 @@ func Run() {
 			a.activate(0)
 		case "rtl", "rtl-preview":
 			doc.preview = mode == "rtl-preview"
-			doc.setCode("GAME_DESIGN.md", "# Design notes\n\nاین یک بخش فارسی است.\n\nExplore the valley.\n\n## بخش بعدی\n\nمرحبا بالعالم!\n\n```go\nfmt.Println(\"سلام\")\n```\n")
+			doc.setCode("GAME_DESIGN.md", "# Design notes\n\nاین یک بخش فارسی است.\n\nExplore the valley.\n\n## بخش بعدی\n\nمرحبا بالعالم!\n\n"+
+				"- مسیرها\n  - جنگل\n- ستاره‌ها\n\n1. شروع\n2. پایان\n\n"+
+				"| نام | تعداد |\n| --- | --- |\n| ستاره | ۱۲ |\n\n- English item\n\n```go\nfmt.Println(\"سلام\")\n```\n")
 		case "splits":
 			a.panelSet().right.visible = false
 			a.openSide("right", "3")

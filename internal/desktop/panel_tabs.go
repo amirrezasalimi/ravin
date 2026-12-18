@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -21,6 +22,7 @@ type panelTab struct {
 	input                  string
 	preview, wrap, restore bool
 	line                   int
+	zoom                   int
 }
 
 type panelStack struct {
@@ -41,6 +43,7 @@ type savedStack struct {
 	Width   float32
 }
 type savedPanel struct {
+	Zoom                   int `json:",omitempty"`
 	Kind, Key, Title, Icon string
 	Data                   json.RawMessage `json:",omitempty"`
 	Input                  string          `json:",omitempty"`
@@ -54,7 +57,7 @@ func (s *panelSet) snapshot() *savedPanels {
 	save := func(p *panelStack) savedStack {
 		out := savedStack{Visible: p.visible, Width: p.width}
 		for _, t := range p.tabs {
-			out.Tabs = append(out.Tabs, savedPanel{Kind: t.Kind, Key: t.Key, Title: t.Title, Icon: t.Icon, Data: t.Data, Input: t.input, Preview: t.preview, Wrap: t.wrap})
+			out.Tabs = append(out.Tabs, savedPanel{Kind: t.Kind, Key: t.Key, Title: t.Title, Icon: t.Icon, Data: t.Data, Input: t.input, Preview: t.preview, Wrap: t.wrap, Zoom: t.zoom})
 			if t == p.active {
 				out.Active = len(out.Tabs)
 			}
@@ -73,6 +76,7 @@ func (a *app) restorePanels(dir string, s *savedPanels) *panelSet {
 		for i, item := range saved.Tabs {
 			a.panelSerial++
 			t := &panelTab{ID: a.panelSerial, Kind: item.Kind, Key: item.Key, Icon: item.Icon, Title: item.Title, Data: item.Data, input: item.Input, preview: item.Preview, wrap: item.Wrap, restore: true}
+			t.zoom = clampZoom(item.Zoom)
 			p.tabs = append(p.tabs, t)
 			if i+1 == saved.Active {
 				p.active, p.reveal = t, true
@@ -359,8 +363,20 @@ func (a *app) drawPanel(c *ui.Context, side string, p *panelStack) {
 			return
 		}
 		t := p.active
-		ui.Column(c.Key(t.ID)).Grow(1).MinHeight(0).FillWidth().Clip().Padding(0, 8, 8).Children(func() {
-			a.surface(c, "panelBody", props{"side": side, "item": t}, func() { a.panelBody(c, side, t) })
+		body := ui.Column(c.Key(t.ID)).Grow(1).MinHeight(0).FillWidth().Clip().Padding(0, 8, 8)
+		if t.Kind == "files" {
+			a.listenFiles(body, t.Key, func(force bool) {
+				if d := t.view; d != nil {
+					d.nextCheck = time.Time{}
+					d.refresh = d.refresh || force
+				}
+			})
+		}
+		a.zoom.target(box, &t.zoom)
+		body.Children(func() {
+			zoomContent(c, t.zoom, func() {
+				a.surface(c, "panelBody", props{"side": side, "item": t}, func() { a.panelBody(c, side, t) })
+			})
 		})
 	})
 }
@@ -480,6 +496,9 @@ func (a *app) panelStrip(c *ui.Context, side string, p *panelStack, hover bool) 
 			}
 		}
 		if hover {
+			if p.active != nil {
+				a.zoomReset(c, &p.active.zoom)
+			}
 			if p.active != nil && action(c, "split-columns", "Move to "+other+" split", false) {
 				t := p.active
 				change = func() { a.movePanel(t, other, -1) }

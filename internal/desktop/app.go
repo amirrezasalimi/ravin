@@ -15,6 +15,7 @@ import (
 )
 
 type app struct {
+	zoom                           panelZoom
 	splitChange                    func()
 	passiveChat                    bool
 	panelSerial                    int
@@ -342,6 +343,10 @@ func (a *app) compactSession() {
 }
 
 func (a *app) send() {
+	if a.tabs[a.current].access.saving {
+		a.notice, a.noticeUntil = "Waiting for permission changes", time.Now().Add(2*time.Second)
+		return
+	}
 	if a.tabs[a.current].kind != "" || a.disconnected() {
 		return
 	}
@@ -352,6 +357,19 @@ func (a *app) send() {
 	if run := a.harnessCommand(strings.TrimSpace(a.draft)); run != nil && len(tab.files.active) == 0 {
 		run()
 		return
+	}
+	if name := strings.TrimSpace(a.draft); commandQuery(name) && !strings.HasPrefix(name, "/:") {
+		var action func()
+		a.slashItems(false, func(item completion) {
+			if item.label == name && item.run != nil {
+				action = item.run
+			}
+		})
+		if action != nil {
+			a.draft = ""
+			action()
+			return
+		}
 	}
 	if !a.busy && !a.presentation.Queue.Editing && strings.HasPrefix(a.draft, "/:") {
 		slug, arg, _ := strings.Cut(a.draft[2:], " ")

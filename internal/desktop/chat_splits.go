@@ -263,8 +263,9 @@ func (a *app) splitView(c *ui.Context, n *chatSplit) {
 	}
 	a.chatDrop(c, box, n.key, "")
 	a.panelDrop(c, box, "")
+	a.zoom.target(box, &a.tabs[i].zoom)
 	box.Children(func() {
-		a.chatPane(c, i)
+		zoomContent(c, a.tabs[i].zoom, func() { a.chatPane(c, i) })
 		a.chatHandle(c, box, i)
 	})
 }
@@ -282,6 +283,7 @@ func (a *app) chatHandle(c *ui.Context, box ui.Element, i int) {
 	handle.Children(func() {
 		a.badge(c, t.dir, 16)
 		fadingTitle(c, a.title(t.id), ink)
+		a.zoomReset(c, &a.tabs[i].zoom)
 		if t.group != nil && iconAction(c, "close", "Remove from split", false, 18, 12) {
 			a.splitChange = func() {
 				a.detachChat(i)

@@ -159,7 +159,7 @@ func (a *app) questionPanel(c *ui.Context, form *acp.Form) {
 				next = next || b.Clicked()
 			},
 		})
-		if !typing && a.picker == "" && !a.workOpen && !a.addOpen {
+		if !typing && a.picker == "" && !a.workOpen {
 			for j, opt := range f.Options[:min(9, len(f.Options))] {
 				if c.Shortcut(0, ui.Key1+ui.Key(j)) {
 					s.toggle(f, opt.Value)
@@ -169,7 +169,7 @@ func (a *app) questionPanel(c *ui.Context, form *acp.Form) {
 		}
 	})
 	switch {
-	case closeForm || a.picker == "" && !a.workOpen && !a.addOpen && c.Shortcut(0, ui.KeyEscape):
+	case closeForm || a.picker == "" && !a.workOpen && c.Shortcut(0, ui.KeyEscape):
 		go form.Reply(nil)
 	case back:
 		*page--

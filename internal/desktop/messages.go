@@ -65,6 +65,8 @@ func (a *app) transcript(c *ui.Context, tab *chatTab, events []acp.Event) {
 	// Prepending a page shifts indices, but the row under the reader and
 	// its disclosure state keep the same identity.
 	list.Key = func(i int) any { return p.rowKey(base + rows[i].start) }
+	var selected []ui.SelectedText
+	var speaker string
 	chat := ui.List(c, list, len(rows), func(index int) {
 		r := rows[index]
 		top, bottom := float32(0), a.lua.MessageGap
@@ -107,14 +109,21 @@ func (a *app) transcript(c *ui.Context, tab *chatTab, events []acp.Event) {
 					if a.lua.CustomMessage {
 						data["text"] = m.Text
 					}
+					capture := func(source ui.Element) {
+						if !source.Selecting() {
+							if parts := source.SelectedTexts(); len(parts) > 0 {
+								selected, speaker = parts, m.Role
+							}
+						}
+					}
 					a.component(ctx, "message", data, parts{
-						"bubble": func(widget) { a.message(ctx.Key("bubble"), r.start, m, streaming, true) },
+						"bubble": func(widget) { capture(a.message(ctx.Key("bubble"), r.start, m, streaming, true)) },
 						"markdown": func(w widget) {
 							body := m
 							if w.Text != "" {
 								body.Text = w.Text
 							}
-							a.message(ctx.Key("markdown"), r.start, body, streaming, false)
+							capture(a.message(ctx.Key("markdown"), r.start, body, streaming, false))
 						},
 						"actions": func(widget) { a.messageActions(ctx.Key("actions"), r.start, m, body.Hovered() && !streaming) },
 					})
@@ -122,6 +131,9 @@ func (a *app) transcript(c *ui.Context, tab *chatTab, events []acp.Event) {
 			})
 		})
 	}).Grow(1).MinHeight(0).FillWidth()
+	if !a.passiveChat && a.loading == nil {
+		a.messageSelection(c, chat, speaker, selected)
+	}
 	// Fade the transcript itself so the sky and frosted canvas show through.
 	if h := chat.Bounds().H; h > 0 {
 		fade := min(float32(.25), 24/h)
@@ -248,10 +260,15 @@ func (a *app) drawEditor(c *ui.Context, tab *chatTab) {
 	})
 }
 
-func (a *app) message(c *ui.Context, i int, m acp.Event, streaming, bubble bool) {
+func (a *app) message(c *ui.Context, i int, m acp.Event, streaming, bubble bool) ui.Element {
 	var line ui.Element
+	var selection ui.Element
 	if bubble {
-		line = contentText(a.promptText(c, m.Text), m.Text).FontSize(15).LineHeight(1.5).Selectable().TextColor(ink).AlignSelf(ui.End).MaxWidthPercent(80).Background(wash).Radius(16).Padding(10, 16)
+		line = ui.Column(c.Key("user-selection")).Selectable().AlignSelf(ui.End).MaxWidthPercent(80).Background(wash).Radius(16).Padding(10, 16)
+		line.Children(func() {
+			contentText(a.promptText(c, m.Text), m.Text).FontSize(15).LineHeight(1.5).TextColor(ink)
+		})
+		selection = line
 	} else {
 		line = ui.Column(c).Direction(textDirection(m.Text)).FillWidth()
 		// Keep only the current revision for this virtualized row. Link
@@ -279,7 +296,7 @@ func (a *app) message(c *ui.Context, i int, m acp.Event, streaming, bubble bool)
 			if strings.Contains(markup.linked, ".") {
 				markup.options.Block = media.renderer(a, markup.options.Block)
 			}
-			render(c, markup.linked, &markup.options).FillWidth().Selectable()
+			selection = render(c, markup.linked, &markup.options).FillWidth().Selectable()
 			for _, path := range media.trailing {
 				a.mediaCard(c, path)
 			}
@@ -293,7 +310,14 @@ func (a *app) message(c *ui.Context, i int, m acp.Event, streaming, bubble bool)
 			menu.EditItems()
 			data := props{"id": m.MessageID, "role": m.Role, "text": m.Text}
 			a.pluginMenu(c, menu, "message", data)
-			if selected := line.SelectedTexts(); len(selected) > 0 {
+			if selected := selection.SelectedTexts(); len(selected) > 0 {
+				if !a.passiveChat && a.loading == nil {
+					for _, label := range []string{"Mention", "Attach"} {
+						if menu.Item(label).Chosen() {
+							a.quoteMessage(c, m.Role, selected, label == "Mention")
+						}
+					}
+				}
 				data["selection"] = selected
 				a.pluginMenu(c, menu, "selection", data)
 			}
@@ -310,4 +334,5 @@ func (a *app) message(c *ui.Context, i int, m acp.Event, streaming, bubble bool)
 			}
 		})
 	}
+	return selection
 }

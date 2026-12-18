@@ -47,6 +47,12 @@ The rightmost split button opens the launcher, even if Terminal was the last tab
 
 Drag a sidebar chat onto a conversation edge to split left, right, above or below. Up to six chats share a tab. Each uses the normal conversation and composer; click a pane to focus it. Hover near the top of a chat and drag its handle to another pane, another tab, or empty space on the tab strip. The workspace remembers the split sizes and layout. The provider keeps the messages.
 
+Point at a chat or side-panel tab and press **Cmd/Ctrl +** or **Cmd/Ctrl −** to zoom just that pane. Press **Cmd/Ctrl 0** or click the reset icon at the top of the zoomed pane to return to 100%. Each tab remembers its zoom when the workspace reopens.
+
+Select code or rendered Markdown in a file panel and click **Chat** below the selection. The adjacent chat gets a highlighted reference such as `[@main.go:12:3-14:8]` and a snapshot of the selection. Positions are one-based and inclusive. When a preview selection can't be mapped unambiguously, the reference includes the file and selected text without guessing a range. Delete the marker to remove the selection before sending.
+
+Select text in your message or an agent reply in the active chat. **Mention** inserts a short quote that expands when sent. **Attach** adds the passage as a removable chip without changing the words in your draft.
+
 Drag a panel tab onto another to reorder, or onto either half of the conversation to move it there. Hover to reveal close and move controls. Middle-click closes a tab. Panels belong to each chat and stay in memory while it is open.
 
 File viewer opens project folders, images, Markdown and source files. Type directly in source and press **⌘S** or click **Save**. Use **⌘F** to find text, **⌥Z** to wrap lines, and **… → Add to chat** to attach the file or selected lines. Switch Markdown views with the eye or **Preview / Source**. Text and Markdown paragraphs automatically follow their own writing direction. Text files are limited to 4 MiB.
@@ -89,7 +95,15 @@ Sections, sleep deadlines and pins are workspace preferences. OpenCode owns titl
 
 Use `-agent <id>` to select a registered ACP adapter. The first bundled adapter is OpenCode (`./build/ravin -agent opencode`). Its [Lua module](../internal/plugins/lua/harnesses/opencode.lua) loads project models and context limits from `/api/model`, falling back to `opencode models`. Choosing a model creates a session and validates the ID against live ACP options. If preloading is unavailable, the picker creates a session to discover those options. Changing models can replace the available reasoning choices.
 
-Type `/` to browse the agent's advertised commands and skills. In a blank tab this starts an ACP session for command discovery. Click a suggestion or use ↑/↓ and Tab, then add arguments and submit. Escape dismisses suggestions. Ravin sends the slash prompt to the agent as text.
+Type `/` to browse the agent's advertised commands and skills, plugin commands and Ravin actions. In a blank tab this starts an ACP session for command discovery. Click a suggestion or use ↑/↓ and Tab or Enter. Agent commands insert text for you to complete and send. Ravin actions such as `/settings` run locally when selected; if a name is taken, look for `/ravin:`.
+
+Type `@` to search project files and folders, other chats from the current provider, and attachments already in the draft. Tab and Shift+Tab switch categories, ↑/↓ navigate, Enter chooses, and Escape dismisses. Chat references include the title and session link, not a copy of the transcript.
+
+Selected files, chats and agent commands appear inline with short labels. File selections show the filename and line range, retaining the exact columns and quoted text. Left and Right move across a label, and Backspace or Delete at its edge removes the whole reference. Sending expands the label to its full path, session reference or command.
+
+**Work in** shows the device, project, checkout and branch. Choose the folder before starting an ACP session. Existing chats have a fixed location. Choosing a local branch opens its existing checkout or creates a sibling worktree on a fresh branch based on your choice. It never switches the branch under another chat.
+
+**Access** can start an ACP session to discover options. On supported OpenCode versions, Supervised requests approval for shell commands and edits, Auto-accept edits allows edits, and Full access allows both. Agent default clears these session rules. Custom session rules are read-only. Plan mode appears when the agent offers it. When approval is requested, review the tool details and choose a provider-supplied action; Always allow has the scope defined by the agent.
 
 Press **Esc twice** within one second to stop the focused chat. To stop on the first press, enable **General → Stop with a single Esc**.
 
@@ -111,7 +125,7 @@ During a reply, submit another message in the same chat to queue it. Expand **Qu
 
 ## Attachments
 
-Choose **+ → Attach files or images**, drop files on the composer, or paste a screenshot or copied files. Ravin inserts `[Image 1]` or `[File 1]` at the cursor. Click a thumbnail to see the full image; press **Esc** or click the upper-right **×** to close the preview.
+Click **+** to open the file picker directly, drop files on the composer, or paste a screenshot or copied files. Ravin inserts `[Image 1]` or `[File 1]` at the cursor. Click a thumbnail to see the full image; press **Esc** or click the upper-right **×** to close the preview.
 
 For agents that accept images, Ravin prepares images in the background as you attach them. Pasted screenshots and attached PNG, JPEG, WebP, BMP and TIFF images stay under **100 KB** each, or **200 KB** above two megapixels, before base64 encoding. Small PNG, JPEG and WebP files pass through unchanged. Ravin tries lossless WebP for screenshots, uses JPEG for photos and keeps transparency with WebP. It may reduce quality or dimensions to fit. Originals and previews stay unchanged. Other local files are shared by file URI.
 

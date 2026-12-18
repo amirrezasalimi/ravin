@@ -13,14 +13,26 @@ import (
 )
 
 type draftChip struct {
-	Path  string `json:"path"`
-	First int    `json:"first,omitempty"`
-	Last  int    `json:"last,omitempty"`
-	Note  string `json:"note,omitempty"`
+	Inline  string `json:"inline,omitempty"`
+	Icon    string `json:"icon,omitempty"`
+	Who     string `json:"who,omitempty"`
+	Mention string `json:"mention,omitempty"`
+	Path    string `json:"path"`
+	First   int    `json:"first,omitempty"`
+	Last    int    `json:"last,omitempty"`
+	Note    string `json:"note,omitempty"`
 }
 
 func (t *chatTab) addChip(chip draftChip) error {
-	if strings.TrimSpace(chip.Path) == "" || strings.ContainsAny(chip.Path, "\r\n") || chip.First < 0 || chip.Last < chip.First || chip.First == 0 && (chip.Note != "" || chip.Last != 0) {
+	if chip.Inline != "" {
+		if chip.Mention == "" || strings.ContainsAny(chip.Inline, "\n\r") {
+			return fmt.Errorf("invalid inline reference")
+		}
+	} else if chip.Who != "" {
+		if chip.Note == "" || chip.Path != "" || strings.ContainsAny(chip.Who, "\r\n") {
+			return fmt.Errorf("invalid quote")
+		}
+	} else if strings.TrimSpace(chip.Path) == "" || strings.ContainsAny(chip.Path, "\r\n") || chip.First < 0 || chip.Last < chip.First || chip.First == 0 && (chip.Note != "" || chip.Last != 0) {
 		return fmt.Errorf("invalid draft context")
 	}
 	if !slices.Contains(t.chips, chip) {
@@ -33,12 +45,26 @@ func (t *chatTab) addChip(chip draftChip) error {
 }
 
 func (t *chatTab) withContext(text string) string {
+	var quotes []string
+	var replacements []string
 	for _, chip := range t.chips {
-		if chip.First > 0 {
+		if chip.Inline != "" {
+			replacements = append(replacements, chip.Mention, chip.Inline)
+		} else if chip.Mention != "" {
+			replacements = append(replacements, chip.Mention, "> "+chip.Who+":\n> "+strings.ReplaceAll(chip.Note, "\n", "\n> "))
+		} else if chip.Who != "" {
+			quotes = append(quotes, "- "+chip.Who+": "+strings.ReplaceAll(chip.Note, "\n", "\n  "))
+		} else if chip.First > 0 {
 			text += fmt.Sprintf("\nReview @%s:%d-%d\n%s\n", chip.Path, chip.First, chip.Last, chip.Note)
 		} else {
 			text += " @" + chip.Path + " "
 		}
+	}
+	if len(replacements) > 0 {
+		text = strings.NewReplacer(replacements...).Replace(text)
+	}
+	if len(quotes) > 0 {
+		text += "\n\nSelected from this conversation:\n" + strings.Join(quotes, "\n")
 	}
 	return text
 }
@@ -50,11 +76,20 @@ func (a *app) composer(c *ui.Context) {
 			a.component(c, "messageQueue", nil, nil)
 		}
 		a.attachmentChips(c, tab)
-		if len(tab.chips) > 0 {
+		if !a.passiveChat {
+			tab.chips = slices.DeleteFunc(tab.chips, func(ch draftChip) bool { return ch.Mention != "" && !strings.Contains(a.draft, ch.Mention) })
+		}
+		if slices.ContainsFunc(tab.chips, func(ch draftChip) bool { return ch.Mention == "" }) {
 			a.surface(c, "composerContext", props{"chips": tab.chips}, func() {
 				ui.Row(c.Key("chips")).FillWidth().Wrap().Gap(4).Children(func() {
 					for i, item := range tab.chips {
+						if item.Mention != "" {
+							continue
+						}
 						title := filepath.Base(item.Path)
+						if item.Who != "" {
+							title = "❝  " + item.Who + " · " + quoteExcerpt(item.Note, 30)
+						}
 						if item.First > 0 {
 							title += fmt.Sprintf(":%d–%d", item.First, item.Last)
 						}
@@ -89,32 +124,14 @@ func (a *app) composer(c *ui.Context) {
 		anchor.Children(func() {
 			a.component(c, "composer", nil, parts{
 				"add": func(widget) {
-					add := ui.Row(c.Key("add")).Size(28, 28).Center().Radius(14).Background(wash).Cursor(ui.CursorPointer).Focusable().Label("Add context").Tooltip("Add context or run a command")
+					add := ui.Row(c.Key("add")).Size(28, 28).Center().Radius(14).Background(wash).Cursor(ui.CursorPointer).Focusable().Label("Attach files").Tooltip("Attach files or images")
 					if add.Hovered() {
 						add.Background(ink.Alpha(.14))
 					}
 					add.Children(func() { glyph(c, "plus").Size(18, 18) })
 					if add.Clicked() {
-						a.addOpen = !a.addOpen
+						a.chooseAttachments()
 					}
-					popover(c, add, &a.addOpen, func() {
-						ui.Column(c).Width(210).Children(func() {
-							if nav(c, "clip", "Attach files or images", false) {
-								a.addOpen = false
-								a.chooseAttachments()
-							}
-							if nav(c, "folder", "Insert project file path", false) {
-								a.browse(a.cwd)
-								a.addOpen = false
-							}
-							for _, name := range a.lua.Commands {
-								if nav(c, "grid", name, false) {
-									a.runExtension(c, props{"command": name})
-									a.addOpen = false
-								}
-							}
-						})
-					})
 				},
 				"prompt": func(widget) {
 					draft := &a.draft
@@ -133,12 +150,30 @@ func (a *app) composer(c *ui.Context) {
 						input.SetTextSelection(tab.selectionStart, tab.selectionEnd)
 						tab.restoreCaret = false
 					}
-					a.attachmentInput(input, tab)
+					if !a.passiveChat {
+						a.attachmentInput(input, tab)
+					}
+					highlightComposer(c, input, *draft)
+					atoms := inlineTokens(c, anchor, input, tab, *draft)
+					for _, ch := range tab.chips {
+						if ch.Inline != "" {
+							continue
+						}
+						if ch.Mention != "" {
+							if idx := strings.Index(*draft, ch.Mention); idx >= 0 {
+								start := utf8.RuneCountInString((*draft)[:idx])
+								input.TextRanges(ui.TextRange{Start: start, End: start + utf8.RuneCountInString(ch.Mention), Color: c.Theme().Accent})
+							}
+						}
+					}
 					if a.previewFile == nil {
 						tab.selectionStart, tab.selectionEnd = input.TextSelection()
 					}
 					menu = ui.Local(input, "commands", func() commandMenu { return commandMenu{} })
 					input.AutoComplete(ui.AutoCompleteList).OnTextKey(func(k ui.TextKey) bool {
+						if editInline(k, tab, atoms) {
+							return true
+						}
 						if k.Key == ui.KeyEnter && k.Mods == ui.Super && a.presentation.Queue.Count > 0 && !a.presentation.Queue.Editing && (!a.opts.CmdEnter || strings.TrimSpace(k.Text()) == "" && len(tab.files.active) == 0) {
 							a.queueDo("steer")
 							return true
@@ -227,7 +262,7 @@ func (a *app) composer(c *ui.Context) {
 				},
 			})
 		})
-		if menu != nil {
+		if menu != nil && !a.passiveChat {
 			a.surface(c, "slashMenu", nil, func() { a.commandList(c, anchor, input, menu) })
 		}
 		ui.Row(c).FillWidth().Height(24).PaddingX(10).AlignItems(ui.Center).Children(func() {
@@ -235,17 +270,7 @@ func (a *app) composer(c *ui.Context) {
 			wide := w > 870 && !a.files
 			a.component(c, "status", props{"wide": wide}, parts{
 				"permissions": func(widget) {
-					access := a.presentation.Permission
-					if access == "" {
-						access = "Permissions"
-					}
-					permissions := ui.Row(c.Key("permissions")).Height(24).PaddingX(6).Gap(6).Radius(8).AlignItems(ui.Center).Tooltip("Permissions are controlled by " + a.name)
-					permissions.Children(func() {
-						glyph(c, "lock").Size(12, 12).TextColor(faint)
-						if wide {
-							ui.Text(c, access).FontSize(12).FontWeight(500).TextColor(faint).MaxWidth(112).MaxLines(1)
-						}
-					})
+					a.accessMenu(c, wide)
 				},
 				"project": func(widget) {
 					project := filepath.Base(a.cwd)
@@ -256,39 +281,19 @@ func (a *app) composer(c *ui.Context) {
 						tone = muted
 					}
 					work.Children(func() {
-						glyph(c, "folder").Size(12, 12).TextColor(tone)
-						if wide {
+						room := anchor.LayoutBounds().W
+						glyph(c, "monitor").Size(13, 13).TextColor(tone)
+						if wide && room > 710 {
 							ui.Text(c, a.device).FontSize(12).FontWeight(500).TextColor(tone).MaxLines(1).MinWidth(0).Shrink(1)
 							glyph(c, "alt-arrow-right").Size(10, 10).TextColor(tone.Alpha(.72))
 						}
-						ui.Text(c, project).FontSize(12).FontWeight(500).TextColor(tone).MaxLines(1).MinWidth(0).Shrink(1)
-						if wide {
+						ui.Text(c, project).FontSize(12).FontWeight(500).TextColor(tone).MaxLines(1).MinWidth(0).Shrink(1).Ellipsis("…")
+						if wide && room > 600 {
 							glyph(c, "alt-arrow-right").Size(10, 10).TextColor(tone.Alpha(.72))
 							ui.Text(c, a.ref).FontSize(12).FontWeight(500).TextColor(tone).MaxLines(1).MinWidth(0).Shrink(1)
 						}
 					})
-					if work.Clicked() {
-						a.workOpen = !a.workOpen
-					}
-					popover(c, work, &a.workOpen, func() {
-						ui.Column(c).Width(255).Gap(2).Children(func() {
-							ui.Text(c, "Work in").FontSize(11).TextColor(muted)
-							if nav(c, "monitor", a.device, false) {
-								a.preferences = true
-								a.section = "Devices"
-								a.workOpen = false
-							}
-							if nav(c, "folder", filepath.Base(a.cwd), false) {
-								a.browse(a.cwd)
-								a.workOpen = false
-							}
-							if nav(c, "branch", "Local checkout", false) {
-								a.preferences = true
-								a.section = "Projects"
-								a.workOpen = false
-							}
-						})
-					})
+					a.workPopover(c, work)
 				},
 				"picker": func(widget) {
 					ui.Row(c).Width(192).Height(24).Justify(ui.End).Children(func() {
@@ -310,13 +315,6 @@ func (a *app) startSession(picker bool) {
 	})
 }
 
-type commandMenu struct {
-	draft              string
-	matches            []acp.Command
-	index, pluginCount int
-	dismissed, reveal  bool
-}
-
 func (a *app) harnessCommand(text string) func() {
 	spec := acp.Providers[a.key]
 	switch {
@@ -330,132 +328,6 @@ func (a *app) harnessCommand(text string) func() {
 
 func commandQuery(text string) bool {
 	return strings.HasPrefix(text, "/") && !strings.ContainsAny(text, " \r\n\t")
-}
-
-func (m *commandMenu) runPlugin(a *app, c *ui.Context, i int) {
-	m.dismissed = true
-	a.draft = ""
-	a.runExtension(c, props{"command": m.matches[i].Description})
-}
-
-func (m *commandMenu) handle(a *app, k ui.TextKey) bool {
-	n := len(m.matches)
-	if k.Mods != 0 || n == 0 || m.dismissed || k.Text() != m.draft {
-		return false
-	}
-	switch k.Key {
-	case ui.KeyEscape:
-		m.dismissed = true
-	case ui.KeyDown, ui.KeyUp:
-		step := 1
-		if k.Key == ui.KeyUp {
-			step = n - 1
-		}
-		m.index = (m.index + step) % n
-		m.reveal = true
-	case ui.KeyTab, ui.KeyEnter:
-		if k.Key == ui.KeyEnter && m.index < m.pluginCount {
-			m.runPlugin(a, nil, m.index)
-			k.SetText(a.draft)
-			return true
-		}
-		name := "/" + m.matches[m.index].Name
-		if run := a.harnessCommand(name); k.Key == ui.KeyEnter && run != nil {
-			run()
-			k.SetText(a.draft)
-			return true
-		}
-		if k.Key == ui.KeyEnter && m.draft == name {
-			return false
-		}
-		k.SetText(name + " ")
-	default:
-		return false
-	}
-	return true
-}
-
-func (a *app) commandList(c *ui.Context, anchor, input ui.Element, m *commandMenu) {
-	if m.draft != a.draft {
-		*m = commandMenu{draft: a.draft, matches: m.matches[:0]}
-	}
-	m.matches = m.matches[:0]
-	if m.dismissed || a.busy || !commandQuery(a.draft) {
-		return
-	}
-	query := strings.ToLower(a.draft[1:])
-	for _, name := range a.lua.Commands {
-		slug := ":" + strings.ReplaceAll(name, " ", "-")
-		if strings.Contains(strings.ToLower(slug), query) {
-			m.matches = append(m.matches, acp.Command{Name: slug, Description: name})
-		}
-	}
-	m.pluginCount = len(m.matches)
-	spec := acp.Providers[a.key]
-	if spec.Reload != nil && strings.Contains("reload", query) {
-		m.matches = append(m.matches, acp.Command{Name: "reload", Description: "Reload MCP, skills, models, agents, plugins and commands across all projects. Cancels pending permissions and forms."})
-	}
-	if spec.Compact != nil && strings.Contains("compact", query) {
-		m.matches = append(m.matches, acp.Command{Name: "compact", Description: "Summarize this chat to free context"})
-	}
-	for _, cmd := range a.commands[a.sid] {
-		if a.harnessCommand("/"+cmd.Name) != nil {
-			continue
-		}
-		if strings.Contains(strings.ToLower(cmd.Name), query) {
-			m.matches = append(m.matches, cmd)
-		}
-	}
-	n := len(m.matches)
-	if n == 0 {
-		return
-	}
-	m.index = min(m.index, n-1)
-	panel := ui.Scroll(c.Key("slash:"+query)).AttachTo(anchor, ui.AnchorTop, ui.AnchorBottom).MarginBottom(6).FillWidth().Height(float32(min(5, n)*30+10)).Padding(4).Background(popoverBG).Radius(12).Border(1, edge).KeepFocus()
-	if panel.PressedOutside() || a.addOpen {
-		m.dismissed = true
-		panel.Hidden(true)
-		return
-	}
-	panel.Children(func() {
-		for i, cmd := range m.matches {
-			label := "/" + cmd.Name
-			if cmd.Input != nil {
-				label += "  " + cmd.Input.Hint
-			}
-			row := ui.Row(c.Key(cmd.Name)).FillWidth().Height(30).Shrink(0).PaddingX(8).Gap(8).AlignItems(ui.Center).Radius(7).KeepFocus().Cursor(ui.CursorPointer).Label(label).Tooltip(cmd.Description)
-			if i == m.index {
-				row.Background(c.Theme().Accent.Alpha(.16))
-				if m.reveal {
-					row.ScrollIntoView()
-					m.reveal = false
-				}
-			} else if row.Hovered() {
-				row.Background(wash)
-			}
-			row.Children(func() {
-				ui.Text(c, label).FontSize(13).TextColor(ink).Grow(1).MinWidth(0).MaxLines(1).Ellipsis("…")
-				ui.Text(c, cmd.Description).FontSize(12).TextColor(muted).MaxWidthPercent(50).MaxLines(1).Ellipsis("…")
-			})
-			if row.Clicked() {
-				if run := a.harnessCommand("/" + cmd.Name); run != nil {
-					n := utf8.RuneCountInString(a.draft)
-					run()
-					if a.draft == "" {
-						input.ReplaceText(0, n, "").Focus()
-					}
-					return
-				}
-				if i < m.pluginCount {
-					input.ReplaceText(0, utf8.RuneCountInString(a.draft), "")
-					m.runPlugin(a, c, i)
-					return
-				}
-				m.dismissed = true
-				input.ReplaceText(0, utf8.RuneCountInString(a.draft), "/"+cmd.Name+" ").Focus()
-			}
-		}
-	})
 }
 
 func (a *app) stop() {

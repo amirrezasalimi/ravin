@@ -144,7 +144,9 @@ func Run() {
 				}},
 				{Role: mygo.RoleEditMenu},
 				{Label: "View", Submenu: []*mygo.MenuItem{
-					{Role: mygo.RoleResetZoom}, {Role: mygo.RoleZoomIn}, {Role: mygo.RoleZoomOut},
+					{Label: "Reset Panel Zoom", Accelerator: "Cmd+0", Click: func(*mygo.MenuItem, *mygo.Window) { w.Update(func() { a.zoom.reset = true }) }},
+					{Label: "Zoom Panel In", Accelerator: "Cmd+Plus", Click: func(*mygo.MenuItem, *mygo.Window) { w.Update(func() { a.zoom.delta++ }) }},
+					{Label: "Zoom Panel Out", Accelerator: "Cmd+-", Click: func(*mygo.MenuItem, *mygo.Window) { w.Update(func() { a.zoom.delta-- }) }},
 					mygo.Separator(), {Role: mygo.RoleToggleFullScreen},
 				}},
 				{Role: mygo.RoleWindowMenu},

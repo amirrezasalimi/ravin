@@ -143,7 +143,7 @@ const interruptHint = "Press Esc again to interrupt"
 func (a *app) shortcuts(c *ui.Context) {
 	modal := a.dialog != "" || a.renaming != "" || a.previewImage != nil || a.lightbox != "" || a.updates.open
 	canInterrupt := a.asking && a.turn != nil && !a.turn.pending && !a.turn.stopped &&
-		!a.preferences && !a.workOpen && !a.addOpen && a.picker == "" && len(a.permissions) == 0 &&
+		!a.preferences && !a.workOpen && a.picker == "" && len(a.permissions) == 0 &&
 		!modal && !a.palette && !a.terminalFocused && !a.presentation.Queue.Editing && len(a.marked) == 0
 	if a.interruptTurn != nil && (!canInterrupt || a.interruptTurn != a.turn || a.notice != interruptHint || !c.Now().Before(a.interruptUntil)) {
 		a.interruptTurn = nil
@@ -492,7 +492,9 @@ func (a *app) sessionActions(c *ui.Context) {
 }
 
 func (a *app) filePane(c *ui.Context) {
-	ui.Column(c).Fill().Background(frost).Border(1, edge).Radius(12).Padding(10).Gap(5).Children(func() {
+	pane := ui.Column(c).Fill().Background(frost).Border(1, edge).Radius(12).Padding(10).Gap(5)
+	a.listenFiles(pane, a.folder, func(bool) { a.refreshFolder() })
+	pane.Children(func() {
 		a.component(c, "files", props{"folder": a.folder}, parts{
 			"extensions": func(widget) { a.panel(c, "files") },
 			"header": func(widget) {
