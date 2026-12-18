@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 
+	"github.com/charmbracelet/x/term"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
@@ -49,10 +50,18 @@ func Run() {
 		log.Fatal(err)
 	}
 	link := isSessionLink(flag.Arg(0))
+	if flag.NArg() > 1 {
+		log.Fatal("usage: ravin [directory or session link]")
+	}
 	if flag.NArg() > 0 && !link {
 		cwd, err = filepath.Abs(flag.Arg(0))
 		if err != nil {
 			log.Fatal(err)
+		}
+		if info, err := os.Stat(cwd); err != nil {
+			log.Fatal(err)
+		} else if !info.IsDir() {
+			log.Fatalf("not a directory: %s", cwd)
 		}
 	}
 	home, err := os.UserHomeDir()
@@ -69,7 +78,7 @@ func Run() {
 	a.ctx = ctx
 	a.setup(filepath.Dir(dir))
 	a.launchDir = cwd
-	a.explicitDir = flag.NArg() > 0 && !link
+	a.explicitDir = !link && (flag.NArg() > 0 || term.IsTerminal(os.Stdin.Fd()) || term.IsTerminal(os.Stdout.Fd()) || shellParent())
 	if link {
 		a.sessionLink = flag.Arg(0)
 	}

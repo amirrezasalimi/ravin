@@ -39,6 +39,12 @@ Download a build and its SHA-256 checksum from [GitHub Releases](https://github.
 - **Linux** (x86-64): install the LuaJIT runtime (`libluajit-5.1.so.2`) and use the `.deb`, `.rpm`, or `.tar.gz`.
 - **Windows** (x64): run the setup executable. LuaJIT is bundled.
 
+From a terminal, `ravin` or `ravin .` opens the current directory. Use `ravin "path/to/project"` for another folder. Desktop launches restore your last workspace. Put the executable on your `PATH` first:
+
+- **macOS:** for an app in Applications, add `alias ravin='/Applications/Ravin.app/Contents/MacOS/Ravin'` to `~/.zshrc` and reopen Terminal.
+- **Linux:** use the installed `ravin` command or add the binary's directory to `PATH`.
+- **Windows:** add the folder containing `Ravin.exe` to your user `Path` and reopen PowerShell or Command Prompt.
+
 Release builds [check for updates](docs/guide.md#updates) on launch and every 30 minutes. Click the download icon beside **Settings** to read the release notes and update.
 
 ## Run from source on macOS

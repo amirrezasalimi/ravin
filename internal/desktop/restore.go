@@ -132,6 +132,9 @@ func (a *app) snapshotWorkspace() {
 
 func (a *app) restoreWorkspace(conn *connection) {
 	w := a.saved
+	if a.explicitDir {
+		conn.scope = a.launchDir
+	}
 	if w.Provider != conn.key {
 		return
 	}
@@ -144,7 +147,7 @@ func (a *app) restoreWorkspace(conn *connection) {
 		info, err := os.Stat(dir)
 		return err == nil && info.IsDir()
 	}
-	if valid(w.Scope) {
+	if !a.explicitDir && valid(w.Scope) {
 		conn.scope = w.Scope
 	}
 	indices := map[int]int{}
@@ -166,11 +169,10 @@ func (a *app) restoreWorkspace(conn *connection) {
 	if len(conn.tabs) == 0 {
 		conn.tabs = []chatTab{{dir: a.launchDir}}
 	}
-	if a.explicitDir && conn.tabs[conn.current].dir != a.launchDir {
-		conn.scope = ""
+	if a.explicitDir && (conn.tabs[conn.current].dir != a.launchDir || conn.tabs[conn.current].kind != "") {
 		conn.current = len(conn.tabs)
 		for i, t := range conn.tabs {
-			if t.dir == a.launchDir {
+			if t.dir == a.launchDir && t.kind == "" {
 				conn.current = i
 				break
 			}
