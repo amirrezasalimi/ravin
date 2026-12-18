@@ -6,7 +6,7 @@
 
 Ravin is a native desktop client for coding agents built around the [Agent Client Protocol (ACP)](https://agentclientprotocol.com/). [OpenCode](https://opencode.ai) is the first supported agent.
 
-![Ravin showing a mock webhook retry fix, the workspace switcher, Supervised access, and an inline retry.test.ts file reference](docs/ravin.webp)
+![Ravin v0.5.0 with the Workspace menu open, a mock chat about duplicate events, and an inline events.test.ts reference](docs/ravin-v0.5.0.webp)
 
 Use `/compact` in an idle OpenCode chat to summarize context while keeping the transcript visible. Expand **Context compacted** to read OpenCode’s summary when available. Choose **Compact model** in the model picker to set OpenCode’s global summary model.
 
@@ -33,11 +33,44 @@ Drag a sidebar chat onto any edge of a conversation to group up to six chats in 
 
 ## Install
 
-Download a build and its SHA-256 checksum from [GitHub Releases](https://github.com/amirrezasalimi/ravin/releases). To use the OpenCode adapter, install and authenticate the `opencode` CLI and put it on your `PATH`.
+### 1. Set up OpenCode
+
+Ravin uses the **OpenCode CLI** to run your chats. If you already use OpenCode in your terminal and have connected a provider, skip to step 2.
+
+**macOS** — open Terminal and run this with [Homebrew](https://brew.sh/):
+
+```sh
+brew install anomalyco/tap/opencode-v2
+```
+
+**Linux or macOS without Homebrew** — run the official installer in Terminal:
+
+```sh
+curl -fsSL https://opencode.ai/v2/install | bash
+```
+
+**Windows (x64)** — [download the OpenCode CLI ZIP](https://opencode.ai/update/api/latest/cli/opencode/opencode-windows-x64.zip). Extract it to a permanent folder. Search Start for **Edit environment variables for your account**, select **Path → Edit → New**, and add the folder containing `opencode.exe`. Click **OK** to save.
+
+**On all platforms**, open a new terminal or PowerShell window and run:
+
+```sh
+opencode --version
+opencode auth login
+```
+
+The first command should print a `2.x` version. The second lets you choose an AI provider and follow its sign-in instructions. If `opencode` isn't found, check the [official installation guide](https://opencode.ai/docs/).
+
+### 2. Install Ravin
+
+Download a build and its SHA-256 checksum from [GitHub Releases](https://github.com/amirrezasalimi/ravin/releases).
 
 - **macOS** (Apple Silicon and Intel): install LuaJIT with `brew install luajit`, then open the ad-hoc signed DMG.
 - **Linux** (x86-64): install the LuaJIT runtime (`libluajit-5.1.so.2`) and use the `.deb`, `.rpm`, or `.tar.gz`.
 - **Windows** (x64): run the setup executable. LuaJIT is bundled.
+
+Open Ravin, choose **New chat**, and send your first message. If Ravin was already running when you installed OpenCode, quit and reopen it.
+
+### Optional: Launch Ravin from a terminal
 
 From a terminal, `ravin` or `ravin .` opens the current directory. Use `ravin "path/to/project"` for another folder. Desktop launches restore your last workspace. Put the executable on your `PATH` first:
 
