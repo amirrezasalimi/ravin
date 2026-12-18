@@ -40,6 +40,7 @@ type app struct {
 	previewFile                    *draftFile
 	previewImage                   *ui.Bitmap
 	presentation                   presentation
+	widgetTrees                    map[string]*widget
 	favorites                      map[string]bool
 	starredOnly                    bool
 	selectorMenu                   string
@@ -53,6 +54,7 @@ type app struct {
 	update                              func(func())
 	lua                                 *plugins.Runtime
 	sky                                 *ui.Bitmap
+	skyLoading                          bool
 	problem, scriptError, picker, query string
 	busy, asking, history, follow       bool
 	custom                              []theme.Family
@@ -72,6 +74,9 @@ type connection struct {
 	resuming                          *historyPages
 	sidebarRows                       []sessionItem
 	sidebarQuery                      string
+	sidebarReveal                     string
+	sidebarWake                       int64
+	sidebarSearch                     []string
 	retryDrafts                       map[string]string
 	key, name, cwd, sid, draft, scope string
 	h                                 acp.Harness
@@ -94,6 +99,7 @@ type connection struct {
 }
 
 func (a *app) reload(s *plugins.Runtime, err error) {
+	a.widgetTrees = nil
 	// A watcher update can already be queued when the window closes its VM.
 	if a.ctx.Err() != nil {
 		s.Close()
@@ -414,6 +420,7 @@ func (a *app) sendPrompt(text string, files ...acp.Attachment) {
 	a.asking, a.busy, a.problem = true, true, ""
 	a.receive(acp.Event{Role: "You", Text: text})
 	h := a.h
+	scope, canList := a.scope, a.caps.List
 	dir, authFailure := a.cwd, acp.Providers[a.key].AuthFailure
 	go func() {
 		start := time.Now()
@@ -432,6 +439,10 @@ func (a *app) sendPrompt(text string, files ...acp.Attachment) {
 			if err != nil && err != context.Canceled {
 				a.hook("error", err.Error())
 			} else if err == nil {
+				if canList && (scope == "" || scope == dir) {
+					a.showNewSession(id, dir)
+				}
+				a.invalidateChanges(dir)
 				a.hook("done", "")
 				var stats *acp.Generation
 				if n := len(a.messages); n > 0 && a.messages[n-1].Role == "Agent" {
@@ -444,13 +455,19 @@ func (a *app) sendPrompt(text string, files ...acp.Attachment) {
 				}
 			}
 		})
+		var rows []acp.Session
 		var listErr error
-		if err == nil {
-			listErr = a.list()
+		if err == nil && canList {
+			rows, listErr = h.List(scope)
 		}
 		a.updateTurn(turn, func() {
 			if listErr != nil {
 				a.problem = listErr.Error()
+			} else if err == nil && canList && a.scope == scope {
+				a.installList(rows)
+				if scope == "" || scope == dir {
+					a.showNewSession(id, dir)
+				}
 			}
 			turn.done, turn.err = true, err
 			a.finishTurn()

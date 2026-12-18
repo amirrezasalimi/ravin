@@ -10,6 +10,11 @@ import (
 )
 
 type messageSpan struct{ start, end int }
+type messageMarkup struct {
+	text, dir, linked, font string
+	options                 markdown.Options
+	theme                   markdown.Theme
+}
 type transcriptLayout struct {
 	rows    []messageSpan
 	indexed int
@@ -249,16 +254,28 @@ func (a *app) message(c *ui.Context, i int, m acp.Event, streaming, bubble bool)
 		line = contentText(a.promptText(c, m.Text), m.Text).FontSize(15).LineHeight(1.5).Selectable().TextColor(ink).AlignSelf(ui.End).MaxWidthPercent(80).Background(wash).Radius(16).Padding(10, 16)
 	} else {
 		line = ui.Column(c).Direction(textDirection(m.Text)).FillWidth()
+		// Keep only the current revision for this virtualized row. Link
+		// targets are still checked against the filesystem when clicked.
+		markup := ui.Local(line, "markup", func() messageMarkup { return messageMarkup{} })
+		if markup.text != m.Text || markup.dir != a.cwd {
+			markup.text, markup.dir = m.Text, a.cwd
+			markup.linked, markup.font = linkMessagePaths(m.Text, a.cwd), contentFont(m.Text)
+			markup.options.CodeLink = codePath(a.cwd)
+		}
 		line.Children(func() {
 			render := markdown.View
 			if streaming {
 				render = markdown.Stream
 			}
 			accent := c.Theme().Accent
-			render(c, linkMessagePaths(m.Text, a.cwd), &markdown.Options{OnLink: a.messageLink(c), CodeLink: codePath(a.cwd), CodeBlock: a.codeRenderer(), Block: a.blockRenderer(), Theme: &markdown.Theme{
-				Font: contentFont(m.Text), FontSize: 15, Text: ink, Muted: muted, Link: accent, Code: accent, CodeBackground: accent.Alpha(.1), CodeColors: a.codeColors(c),
+			markup.theme = markdown.Theme{
+				Font: markup.font, FontSize: 15, Text: ink, Muted: muted, Link: accent, Code: accent, CodeBackground: accent.Alpha(.1), CodeColors: a.codeColors(c),
 				BlockSpacing: 1, ItemSpacing: .4, TableHeader: wash, TableBorder: edge, TableCellPadding: [2]float32{1, .5},
-			}}).FillWidth().Selectable()
+			}
+			markup.options.Theme = &markup.theme
+			markup.options.OnLink = a.messageLink(c)
+			markup.options.CodeBlock, markup.options.Block = a.codeRenderer(), a.blockRenderer()
+			render(c, markup.linked, &markup.options).FillWidth().Selectable()
 		})
 	}
 	if a.asking && !a.reducedMotion {

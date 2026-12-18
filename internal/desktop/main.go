@@ -63,7 +63,7 @@ func Run() {
 	if err = os.MkdirAll(dir, 0700); err != nil {
 		log.Fatal(err)
 	}
-	a := &app{lua: s, connection: &connection{key: *key, name: spec.Name, cwd: cwd}, sky: sky(), connections: make(map[string]*connection)}
+	a := &app{lua: s, connection: &connection{key: *key, name: spec.Name, cwd: cwd}, connections: make(map[string]*connection)}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	a.ctx = ctx

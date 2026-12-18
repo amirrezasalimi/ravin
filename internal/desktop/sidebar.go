@@ -3,6 +3,7 @@ package desktop
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -52,7 +53,8 @@ func elapsed(stamp string) string {
 }
 
 func (a *app) sidebar(c *ui.Context) {
-	ui.Column(c).Fill().Background(frost).Radius(12).Border(1, edge).Padding(7, 8, 8).Children(func() {
+	side := ui.Column(c).Fill().Background(frost).Radius(12).Border(1, edge).Padding(7, 8, 8)
+	side.Children(func() {
 		a.component(c, "sidebar", nil, parts{
 			"settings": func(widget) {
 				a.settingsNav(c)
@@ -83,7 +85,7 @@ func (a *app) sidebar(c *ui.Context) {
 				}
 			},
 			"extensions": func(widget) { a.panel(c, "sidebar") },
-			"sessions":   func(widget) { a.sessionList(c) },
+			"sessions":   func(widget) { a.sessionList(c, side) },
 			"source":     func(widget) { a.surface(c, "projectPicker", nil, func() { a.sourcePicker(c) }) },
 			"account": func(widget) {
 				ui.Row(c).AlignItems(ui.Center).Gap(6).PaddingLeft(6).Children(func() {
@@ -99,50 +101,91 @@ func (a *app) sidebar(c *ui.Context) {
 	})
 }
 
-type sessionItem struct{ id, label, group string }
+type sessionItem struct{ id, label string }
 
 func (a *app) sessionItems(query string) []sessionItem {
-	if a.sidebarRows != nil && query == a.sidebarQuery {
+	now := time.Now().Unix()
+	if a.sidebarRows != nil && query == a.sidebarQuery && (a.sidebarWake == 0 || now < a.sidebarWake) {
 		return a.sidebarRows
 	}
-	items := make([]sessionItem, 0, len(a.sessions)+3)
+	// Only scan sleepers when the index changes or the next alarm fires.
+	a.sidebarWake = 0
+	for id, stamp := range a.sleep {
+		if stamp <= now {
+			delete(a.sleep, id)
+			a.workspaceDirty = true
+		} else if a.sidebarWake == 0 || stamp < a.sidebarWake {
+			a.sidebarWake = stamp
+		}
+	}
 	rows := a.sessions
 	if a.archiveOpen {
 		rows = a.archived
 	}
-	groups := map[string][]sessionItem{}
-	for _, r := range rows {
+	// Fold titles and paths once per search, not once per keystroke.
+	if query == "" || a.sidebarRows == nil {
+		a.sidebarSearch = nil
+	}
+	if query != "" && a.sidebarSearch == nil {
+		a.sidebarSearch = make([]string, len(rows))
+		for i, r := range rows {
+			a.sidebarSearch[i] = strings.ToLower(a.title(r.SessionID) + " " + r.Cwd)
+		}
+	}
+	// The common ungrouped view needs only one compact index in ACP order.
+	if query == "" && len(rows) > 0 && (a.archiveOpen || len(a.sleep)+len(a.pinned)+len(a.sections) == 0) {
+		title := "Activity"
+		if a.archiveOpen {
+			title = "Archived"
+		}
+		items := make([]sessionItem, len(rows)+1)
+		items[0] = sessionItem{label: title}
+		for i := range rows {
+			items[i+1].id = rows[i].SessionID
+		}
+		a.sidebarQuery, a.sidebarRows = query, items
+		return items
+	}
+	groups := map[string][]string{}
+	var sections []string
+	count := 0
+	for i, r := range rows {
 		id := r.SessionID
-		if query != "" && !strings.Contains(strings.ToLower(a.title(id)+" "+r.Cwd), query) {
+		if query != "" && !strings.Contains(a.sidebarSearch[i], query) {
 			continue
 		}
 		group := "Activity"
 		switch {
 		case a.archiveOpen:
 			group = "Archived"
-		case a.sleep[id] > time.Now().Unix():
+		case a.sleep[id] > now:
 			group = "Sleeping"
 		case a.pinned[id]:
 			group = "Pinned"
 		case a.sections[id] != "":
 			group = ":" + a.sections[id]
+			if len(groups[group]) == 0 {
+				sections = append(sections, group)
+			}
 		}
-		groups[group] = append(groups[group], sessionItem{id: id})
+		groups[group] = append(groups[group], id)
+		count++
 	}
-	order := []string{"Pinned"}
-	for _, name := range a.sectionNames() {
-		order = append(order, ":"+name)
-	}
+	slices.Sort(sections)
+	order := append([]string{"Pinned"}, sections...)
 	order = append(order, "Activity", "Sleeping")
 	if a.archiveOpen {
 		order = []string{"Archived"}
 	}
+	items := make([]sessionItem, 0, count+len(order)+1)
 	for _, title := range order {
 		if len(groups[title]) == 0 && title != "Activity" && title != "Archived" {
 			continue
 		}
-		items = append(items, sessionItem{label: strings.TrimPrefix(title, ":"), group: title})
-		items = append(items, groups[title]...)
+		items = append(items, sessionItem{label: title})
+		for _, id := range groups[title] {
+			items = append(items, sessionItem{id: id})
+		}
 		if len(groups[title]) == 0 && len(groups) == 0 {
 			msg := "No chats yet"
 			if a.archiveOpen {
@@ -158,44 +201,62 @@ func (a *app) sessionItems(query string) []sessionItem {
 	return items
 }
 
-func (a *app) sessionList(c *ui.Context) {
+func (a *app) sessionList(c *ui.Context, side ui.Element) {
 	a.hoverSession = ""
 	query := strings.ToLower(a.filter)
-	for id, stamp := range a.sleep {
-		if left := time.Until(time.Unix(stamp, 0)); left > 0 {
-			c.After(left)
-		} else {
-			delete(a.sleep, id)
-			a.sidebarRows = nil
-			a.workspaceDirty = true
-		}
-	}
 	if query != a.sidebarQuery {
 		a.marked = nil
 	}
 	items := a.sessionItems(query)
-	jumps := map[string]int{}
+	if a.sidebarWake != 0 {
+		c.After(max(0, time.Until(time.Unix(a.sidebarWake, 0))))
+	}
+	var jumps [9]int
+	jumpCount := 0
 	if !a.archiveOpen && !a.palette && !a.terminalFocused && a.dialog == "" {
-		for _, item := range items {
+		for i, item := range items {
 			if item.id == "" {
 				continue
 			}
-			n := len(jumps) + 1
-			jumps[item.id] = n
-			if c.Shortcut(ui.Super, ui.Key1+ui.Key(n-1)) {
+			jumps[jumpCount] = i
+			if c.Shortcut(ui.Super, ui.Key1+ui.Key(jumpCount)) {
 				a.selectRow(item.id, 0, items)
 			}
-			if n == 9 {
+			jumpCount++
+			if jumpCount == len(jumps) {
 				break
 			}
 		}
 	}
 	manage := acp.Providers[a.key].Manage != nil
-	ui.List(c.Key(fmt.Sprintf("sessions:%s:%s:%s:%t", a.key, a.scope, query, a.archiveOpen)), nil, len(items)).ItemKey(func(i int) any { return items[i] }).Rows(func(rowInfo ui.ListRow) {
+	custom := slices.Contains(a.lua.Custom, "sessionRow")
+	key := fmt.Sprintf("sessions:%s:%s:%s:%t", a.key, a.scope, query, a.archiveOpen)
+	list := ui.Local(side, "sessions", func() ui.ListState { return ui.ListState{} })
+	lastKey := ui.Local(side, "sessions-key", func() string { return "" })
+	if *lastKey != key {
+		*lastKey, *list = key, ui.ListState{KeepOffset: true}
+	}
+	if id := a.sidebarReveal; id != "" {
+		a.sidebarReveal = ""
+		if !a.archiveOpen && query == "" && a.sid == id {
+			for i, item := range items {
+				if item.id == id {
+					list.ScrollIntoView(i)
+					break
+				}
+			}
+		}
+	}
+	ui.List(c.Key(key), list, len(items)).ItemKey(func(i int) any {
+		if id := items[i].id; id != "" {
+			return id
+		}
+		return items[i]
+	}).Rows(func(rowInfo ui.ListRow) {
 		c, i := rowInfo.Context, rowInfo.Index
 		id := items[i].id
 		if id == "" {
-			label := items[i].label
+			label := strings.TrimPrefix(items[i].label, ":")
 			if label == "No chats yet" && a.busy {
 				label = "Loading sessions…"
 			}
@@ -214,14 +275,17 @@ func (a *app) sessionList(c *ui.Context) {
 			return
 		}
 		r := a.index[id]
-		name, pin := a.title(id), a.pinned[id]
-		data := props{"id": id, "title": name, "cwd": r.Cwd, "pinned": pin, "active": a.sid == id}
+		name := a.title(id)
+		data := func() props {
+			return props{"id": id, "title": name, "cwd": r.Cwd, "pinned": a.pinned[id], "active": a.sid == id}
+		}
 		row := ui.Row(c.Key(id)).Height(30).MarginBottom(2).AlignItems(ui.Center).PaddingX(7).Gap(7).Radius(8)
 		if row.Hovered() && !a.archiveOpen {
 			a.hoverSession = id
 		}
-		row.PopoverMenu(func(m *ui.Menu) { a.sessionMenu(c, m, id, data, items) })
-		row.Transition(ui.ElementTransition{Colors: true, Duration: 120 * time.Millisecond})
+		row.PopoverMenu(func(m *ui.Menu) { a.sessionMenu(c, m, id, data(), items) })
+		// Highlight immediately: animating every row crossing the pointer
+		// keeps the entire workspace repainting during and after scrolling.
 		selected := a.sid
 		if a.loading != nil {
 			selected = a.loading.id
@@ -253,18 +317,27 @@ func (a *app) sessionList(c *ui.Context) {
 					a.renameInput(c, id)
 					return
 				}
-				a.surface(c, "sessionRow", data, func() {
+				draw := func() {
 					a.badge(c, r.Cwd, 16)
 					color := muted
 					if active || a.marked[id] {
 						color = ink
 					}
 					fadingTitle(c, name, color)
-				})
+				}
+				if custom {
+					a.surface(c, "sessionRow", data(), draw)
+				} else {
+					draw()
+				}
 			})
 			ui.Row(c).Width(23).AlignItems(ui.Center).Justify(ui.End).Children(func() {
-				if n := jumps[id]; n > 0 && c.Modifiers() == ui.Super {
-					ui.Text(c, fmt.Sprintf("⌘%d", n)).FontSize(11).TextColor(muted).MaxLines(1)
+				jump := -1
+				if c.Modifiers() == ui.Super {
+					jump = slices.Index(jumps[:jumpCount], i)
+				}
+				if jump >= 0 {
+					ui.Text(c, fmt.Sprintf("⌘%d", jump+1)).FontSize(11).TextColor(muted).MaxLines(1)
 				} else if row.Hovered() && manage && a.renaming != id {
 					icon, label, op := "archive-minimalistic", "Archive", "archive"
 					if a.archiveOpen {

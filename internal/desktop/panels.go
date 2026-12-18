@@ -138,10 +138,37 @@ func (a *app) component(c *ui.Context, name string, data props, native parts) {
 	a.render(c, name, data, native, false)
 }
 
+type renderRequest struct {
+	Name     string `json:"name"`
+	Props    props  `json:"props"`
+	Panel    bool   `json:"panel"`
+	Fallback bool   `json:"fallback"`
+}
+
+// Lua still runs on every frame to register current actions and list rows.
+// Reuse only small, identical results. Drawing works on widget copies, and
+// native parts are validated against the current caller even on cache hits.
+func (a *app) decodeWidget(tree string) (*widget, error) {
+	if w := a.widgetTrees[tree]; w != nil {
+		return w, nil
+	}
+	w := new(widget)
+	if err := json.Unmarshal([]byte(tree), w); err != nil {
+		return nil, err
+	}
+	if len(tree) <= 2048 {
+		if a.widgetTrees == nil || len(a.widgetTrees) >= 32 {
+			a.widgetTrees = make(map[string]*widget)
+		}
+		a.widgetTrees[tree] = w
+	}
+	return w, nil
+}
+
 func (a *app) render(c *ui.Context, name string, data props, native parts, panel bool) {
-	var root widget
+	var root *widget
 	for _, fallback := range []bool{false, true} {
-		arg, err := json.Marshal(props{"name": name, "props": data, "panel": panel, "fallback": fallback})
+		arg, err := json.Marshal(renderRequest{name, data, panel, fallback})
 		if err == nil {
 			var tree string
 			tree, err = a.lua.Run(`return ravin.render(...)`, name, string(arg))
@@ -149,8 +176,7 @@ func (a *app) render(c *ui.Context, name string, data props, native parts, panel
 				if tree == "" {
 					return
 				}
-				root = widget{}
-				if err = json.Unmarshal([]byte(tree), &root); err == nil {
+				if root, err = a.decodeWidget(tree); err == nil {
 					err = root.validate(native, map[string]bool{})
 				}
 			}
@@ -171,7 +197,7 @@ func (a *app) render(c *ui.Context, name string, data props, native parts, panel
 	} else if name == "pluginDock" || name == "pluginDockHeader" {
 		path += ":" + fmt.Sprint(data["name"])
 	}
-	draw := func() { a.drawWidget(c, root, native, path) }
+	draw := func() { a.drawWidget(c, *root, native, path) }
 	if panel {
 		ui.Column(c.Key("panel:"+name)).Background(glass).Padding(6, 10).Radius(14).Gap(5).Children(draw)
 	} else {
@@ -284,30 +310,41 @@ func (w widget) style(e ui.Element) ui.Element {
 }
 
 func (a *app) drawWidget(c *ui.Context, w widget, native parts, path string) {
-	hovered := false
-	children := func() {
-		for i, child := range w.Children {
-			if child.HoverOnly && !hovered {
-				continue
-			}
-			id := fmt.Sprintf("%s/%d", path, i)
-			if child.Key != "" {
-				id = fmt.Sprintf("%s/%q", path, child.Key)
-			}
-			a.drawWidget(c, child, native, id)
-		}
-	}
-	color := widgetColor(w.Color)
-	var changed bool
-	var value any
-	// Key applies to the next widget, not a scope. Fragments and native
-	// callbacks may produce no elements at all (e.g. hidden hover actions).
-	if w.Kind != "native" && w.Kind != "group" {
-		c = c.Key(path)
-	}
+	// Fragments and native slots don't own state or consume an element key.
 	switch w.Kind {
 	case "native":
 		native[w.Label](w)
+	case "group":
+		a.drawChildren(c, w.Children, native, path, false)
+	default:
+		a.drawControl(c.Key(path), w, native, path)
+	}
+}
+
+func (a *app) drawChildren(c *ui.Context, children []widget, native parts, path string, hovered bool) {
+	for i, child := range children {
+		if child.HoverOnly && !hovered {
+			continue
+		}
+		id := path
+		if child.Kind != "native" {
+			if child.Key != "" {
+				id = fmt.Sprintf("%s/%q", path, child.Key)
+			} else {
+				id = fmt.Sprintf("%s/%d", path, i)
+			}
+		}
+		a.drawWidget(c, child, native, id)
+	}
+}
+
+func (a *app) drawControl(c *ui.Context, w widget, native parts, path string) {
+	hovered := false
+	children := func() { a.drawChildren(c, w.Children, native, path, hovered) }
+	color := widgetColor(w.Color)
+	var changed bool
+	var value any
+	switch w.Kind {
 	case "list":
 		box := w.style(ui.Column(c)).MinHeight(0)
 		state := ui.Local(box, "rows", func() ui.ListState { return ui.ListState{} })
@@ -337,8 +374,6 @@ func (a *app) drawWidget(c *ui.Context, w widget, native parts, path string) {
 				a.drawWidget(c, row, nil, key)
 			}).Fill()
 		})
-	case "group":
-		children()
 	case "setting":
 		setting(c, w.Label, w.Text, children)
 	case "row", "column", "scroll":

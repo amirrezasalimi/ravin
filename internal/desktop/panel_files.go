@@ -115,6 +115,20 @@ func (a *app) openDocumentAt(side, path string, line int) {
 	}
 }
 
+func (a *app) invalidateChanges(dir string) {
+	for _, tab := range a.tabs {
+		if p := tab.panels; p != nil && p.dir == dir {
+			for _, stack := range []*panelStack{&p.left, &p.right} {
+				for _, t := range stack.tabs {
+					if t.Kind == "changes" {
+						t.view, t.restore = nil, true
+					}
+				}
+			}
+		}
+	}
+}
+
 // Publish only to the tab that started the read, even after a move or a
 // project switch. Superseded reads never replace a new editor.
 func (a *app) loadDocument(t *panelTab) {

@@ -58,10 +58,13 @@ func (a *app) view(c *ui.Context) {
 	a.shortcuts(c)
 	a.pluginShortcuts(c)
 	defer a.trackLayout(c)
+	if !a.opts.Sky {
+		a.sky = nil
+	}
 	ui.Column(c).Fill().Background(windowBG).Children(func() {
 		a.surface(c, "wallpaper", nil, func() {
 			if a.opts.Sky {
-				ui.Image(c, a.sky).Absolute().ZIndex(-1).Top(0).Left(0).Fill().Fit(ui.FillBox).Opacity(.21)
+				a.drawSky(c)
 			}
 		})
 		a.bar(c)
@@ -234,7 +237,8 @@ func (a *app) content(c *ui.Context) {
 				}
 			})
 		}
-		ui.Column(c).FillWidth().MaxWidth(t.Width + 26).Gap(6).Children(func() {
+		// Showing “Jump to latest” must not remount the auto-focused composer.
+		ui.Column(c.Key("conversation-dock")).FillWidth().MaxWidth(t.Width + 26).Gap(6).Children(func() {
 			if len(a.permissions) > 0 {
 				p := a.permissions[0]
 				if p.Form != nil {

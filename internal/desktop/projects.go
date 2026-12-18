@@ -206,6 +206,29 @@ func (a *app) chooseFolder() {
 	}()
 }
 
+// A successful prompt can precede the agent's session/list index update.
+// Use the confirmed ID until the provider supplies its title and ordering.
+func (a *app) showNewSession(id, dir string) {
+	if id == "" {
+		return
+	}
+	for i := range a.sessions {
+		if a.sessions[i].SessionID == id {
+			return
+		}
+	}
+	row := a.index[id]
+	row.SessionID, row.Cwd = id, dir
+	row.UpdatedAt = time.Now().Format(time.RFC3339)
+	if a.index == nil {
+		a.index = make(map[string]acp.Session)
+	}
+	a.index[id] = row
+	a.sessions = append([]acp.Session{row}, a.sessions...)
+	a.sidebarRows = nil
+	a.sidebarReveal = id
+}
+
 // Only the agent owns saved chats and their titles.
 func (a *app) installList(rows []acp.Session) {
 	a.sessions = rows

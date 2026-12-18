@@ -278,7 +278,9 @@ func (a *app) removeTab(i int) {
 	if p := a.tabs[i].pages; p != nil && p.cancel != nil {
 		p.cancel()
 	}
-	a.tabs = append(a.tabs[:i], a.tabs[i+1:]...)
+	// Zero the vacated slot so a closed tab's transcript, previews and
+	// editors aren't retained by the backing array.
+	a.tabs = slices.Delete(a.tabs, i, i+1)
 	a.workspaceDirty = true
 	if i < a.current {
 		a.current--
