@@ -109,7 +109,9 @@ During a reply, submit another message to queue it. Expand **Queued** above the 
 
 Choose **+ → Attach files or images**, drop files on the composer, or paste a screenshot or copied files. Ravin inserts `[Image 1]` or `[File 1]` at the cursor. Click a thumbnail to see the full image; press **Esc** or click the upper-right **×** to close the preview.
 
-Pasting at least 2,000 characters or 20 line breaks creates a `pasted-1.txt` chip above the prompt. Shorter pastes stay inline. Click a chip’s **×** to remove it, or use **Backspace** just after an inline marker. Attachments stay with their draft or queued message. Local files are shared with the agent by file URI; pasted images and text are sent from memory.
+For agents that accept images, Ravin prepares images in the background as you attach them. Pasted screenshots and attached PNG, JPEG, WebP, BMP and TIFF images stay under **100 KB** each, or **200 KB** above two megapixels, before base64 encoding. Small PNG, JPEG and WebP files pass through unchanged. Ravin tries lossless WebP for screenshots, uses JPEG for photos and keeps transparency with WebP. It may reduce quality or dimensions to fit. Originals and previews stay unchanged. Other local files are shared by file URI.
+
+Pasting at least 2,000 characters or 20 line breaks creates a `pasted-1.txt` chip above the prompt. Shorter pastes stay inline. Click a chip’s **×** to remove it, or use **Backspace** just after an inline marker. Attachments stay with their draft or queued message.
 
 ## Agent questions
 

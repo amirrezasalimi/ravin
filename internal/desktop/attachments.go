@@ -248,6 +248,9 @@ func (a *app) attachmentInput(input ui.Element, tab *chatTab) {
 			item := &draftFile{Attachment: f}
 			d.items[f.Marker] = item
 			if kind == "Image" {
+				if a.caps.Image {
+					item.PrepareImage()
+				}
 				go func() {
 					thumb := item.bitmap(96)
 					a.update(func() { item.thumb = thumb })

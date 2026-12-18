@@ -182,7 +182,11 @@ func (a *acp) Prompt(id, text string, files []Attachment) (Generation, error) {
 		StopReason string
 		Usage      struct{ OutputTokens int64 }
 	}
-	if err := a.call("session/prompt", object{"sessionId": id, "prompt": a.promptBlocks(text, files)}, &result); err != nil {
+	blocks, err := a.promptBlocks(text, files)
+	if err != nil {
+		return Generation{}, err
+	}
+	if err := a.call("session/prompt", object{"sessionId": id, "prompt": blocks}, &result); err != nil {
 		return Generation{}, err
 	}
 	switch result.StopReason {
