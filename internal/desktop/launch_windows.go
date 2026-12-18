@@ -4,11 +4,56 @@ package desktop
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
+
+func registerCommand(_, exe string) error {
+	dir := filepath.Dir(exe)
+	if !strings.EqualFold(filepath.Base(exe), "ravin.exe") || strings.Contains(dir, ";") {
+		return nil
+	}
+	key, _, err := registry.CreateKey(registry.CURRENT_USER, `Environment`, registry.QUERY_VALUE|registry.SET_VALUE)
+	if err != nil {
+		return err
+	}
+	defer key.Close()
+	path, kind, err := key.GetStringValue("Path")
+	if err != nil && err != registry.ErrNotExist {
+		return err
+	}
+	for _, entry := range filepath.SplitList(path) {
+		if kind == registry.EXPAND_SZ {
+			entry, err = registry.ExpandString(entry)
+			if err != nil {
+				return err
+			}
+		}
+		if strings.EqualFold(filepath.Clean(entry), dir) {
+			return nil
+		}
+	}
+	if path != "" && !strings.HasSuffix(path, ";") {
+		path += ";"
+	}
+	if kind == registry.EXPAND_SZ {
+		err = key.SetExpandStringValue("Path", path+dir)
+	} else {
+		err = key.SetStringValue("Path", path+dir)
+	}
+	if err != nil {
+		return err
+	}
+	// Notify Explorer so new terminals inherit the updated user PATH.
+	send := windows.NewLazySystemDLL("user32.dll").NewProc("SendMessageTimeoutW")
+	env, _ := windows.UTF16PtrFromString("Environment")
+	send.Call(0xffff, 0x001a, 0, uintptr(unsafe.Pointer(env)), 2, 1000, 0)
+	return nil
+}
 
 // GUI executables can start without console handles even from PowerShell.
 func shellParent() bool {

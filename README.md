@@ -72,11 +72,9 @@ Open Ravin, choose **New chat**, and send your first message. If Ravin was alrea
 
 ### Optional: Launch Ravin from a terminal
 
-From a terminal, `ravin` or `ravin .` opens the current directory. Use `ravin "path/to/project"` for another folder. Desktop launches restore your last workspace. Put the executable on your `PATH` first:
+Open the installed app once (on macOS, drag **Ravin** to **Applications** first), then open a new terminal. Ravin checks for the `ravin` command on launch. If it's missing, Ravin links it in `~/.local/bin` and updates your shell profile as needed on macOS and Linux, or adds its installation folder to your user `Path` on Windows.
 
-- **macOS:** for an app in Applications, add `alias ravin='/Applications/Ravin.app/Contents/MacOS/Ravin'` to `~/.zshrc` and reopen Terminal.
-- **Linux:** use the installed `ravin` command or add the binary's directory to `PATH`.
-- **Windows:** add the folder containing `Ravin.exe` to your user `Path` and reopen PowerShell or Command Prompt.
+Run `ravin` or `ravin .` to open the current directory, or `ravin "path/to/project"` to open another folder. Desktop launches restore your last workspace.
 
 Release builds [check for updates](docs/guide.md#updates) on launch and every 30 minutes. Click the download icon beside **Settings** to read the release notes and update.
 

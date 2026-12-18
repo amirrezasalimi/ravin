@@ -7,8 +7,10 @@ import (
 	"flag"
 	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"github.com/charmbracelet/x/term"
 	"github.com/egoist/mygo"
@@ -18,6 +20,30 @@ import (
 	"ravin/internal/bridge"
 	"ravin/internal/plugins"
 )
+
+func ensureCommand(home string) {
+	if _, err := exec.LookPath("ravin"); err == nil {
+		return
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return
+	}
+	exe, err = filepath.EvalSymlinks(exe)
+	if err != nil {
+		return
+	}
+	// Never persist a go run, mounted installer or translocated app path.
+	path := filepath.ToSlash(exe)
+	if strings.Contains(path, "/go-build") || strings.Contains(path, "/AppTranslocation/") ||
+		strings.HasPrefix(path, "/Volumes/") || strings.HasPrefix(path, "/tmp/") ||
+		strings.HasPrefix(path, "/private/var/folders/") {
+		return
+	}
+	if err := registerCommand(home, exe); err != nil {
+		log.Printf("Register ravin command: %v", err)
+	}
+}
 
 func Run() {
 	relay := flag.Bool("mcp", false, "connect an MCP stdio client to the running desktop")
@@ -102,6 +128,7 @@ func Run() {
 		a.key, a.name = *key, saved.Name
 	}
 	mygo.App.WhenReady(func() {
+		go ensureCommand(home)
 		w := mygo.NewWindow(mygo.WindowOptions{
 			Title: "Ravin", Width: 1150, Height: 790, MinWidth: 680, MinHeight: 560,
 			Vibrancy: mygo.VibrancyUnderWindow, TitleBarStyle: mygo.TitleBarHiddenInset,
