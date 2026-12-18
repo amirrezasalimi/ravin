@@ -291,6 +291,7 @@ func Run() {
 		a.picker = ""
 		a.workOpen = name == "work"
 		a.projectOpen = name == "projects"
+		a.sourceOpen = a.projectOpen
 		a.preferences = name == "general" || name == "themes" || name == "appearance"
 		if name == "appearance" {
 			a.section = "Appearance"

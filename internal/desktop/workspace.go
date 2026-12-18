@@ -64,7 +64,7 @@ type workspace struct {
 	effort                                     float64
 	dragEffort                                 bool
 	launchDir, projectQuery                    string
-	providerOpen, projectOpen                  bool
+	sourceOpen, providerOpen, projectOpen      bool
 	opts                                       preferences
 	more, workOpen                             bool
 	work                                       workMenu

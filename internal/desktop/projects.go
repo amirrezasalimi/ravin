@@ -287,6 +287,7 @@ func (a *app) changeDirectory(dir string) {
 
 func (a *app) selectScope(dir string) {
 	a.projectOpen = false
+	a.sourceOpen = false
 	a.providerOpen = false
 	a.projectQuery = ""
 	if a.busy || a.h == nil || !a.caps.List {
@@ -313,51 +314,104 @@ func (a *app) selectScope(dir string) {
 }
 
 func (a *app) sourcePicker(c *ui.Context) {
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(3).Children(func() {
-		agent := flat(c, a.name+"  ⌄").Tooltip("ACP agent").Disabled(a.busy)
-		if agent.Clicked() {
-			a.providerOpen = !a.providerOpen
-		}
-		popover(c, agent, &a.providerOpen, func() {
-			ui.Column(c).Width(202).Children(func() {
-				ui.Text(c, "ACP agent").TextColor(muted).FontSize(11)
+	label := "All projects"
+	if a.scope != "" {
+		label = filepath.Base(a.scope)
+	}
+	trigger := ui.Row(c.Key("workspace")).FillWidth().Height(30).PaddingX(7).Gap(7).AlignItems(ui.Center).Radius(8).Focusable().Label("Switch workspace").Tooltip(a.name + " / " + label).Cursor(ui.CursorPointer).Disabled(a.busy)
+	trigger.ContextMenu(func(m *ui.Menu) { a.pluginMenu(c, m, "project", props{"cwd": a.scope}) })
+	if trigger.Clicked() {
+		a.sourceOpen = !a.sourceOpen
+		a.providerOpen, a.projectOpen, a.projectQuery = false, false, ""
+	}
+	if trigger.Hovered() || trigger.FocusVisible() || a.sourceOpen {
+		trigger.Background(wash)
+	}
+	trigger.Children(func() {
+		a.harnessIcon(c, 16, muted)
+		ui.Text(c, a.name).FontSize(13).FontWeight(500).TextColor(ink).Shrink(0)
+		ui.Text(c, "/").FontSize(13).TextColor(faint)
+		ui.Text(c, label).FontSize(13).TextColor(muted).Grow(1).MinWidth(0).MaxLines(1).Ellipsis("…")
+		glyph(c, "alt-arrow-down").Size(12, 12).TextColor(muted)
+	})
+	ui.PopoverBase(c.Key("workspace-menu"), trigger, &a.sourceOpen, func(panel ui.Element) {
+		a.pickerSurface(panel.MarginTop(6), 258)
+		panel.Padding(5).Children(func() {
+			completionHeading(c, "Workspace")
+			section := func(title, value string, open *bool, enabled bool, draw func()) {
+				r := ui.Row(c.Key(title)).FillWidth().Height(34).PaddingX(8).Gap(8).Radius(7).AlignItems(ui.Center).Focusable().Cursor(ui.CursorPointer).Label(title).Disabled(!enabled)
+				if r.Clicked() {
+					next := !*open
+					a.providerOpen, a.projectOpen, a.projectQuery = false, false, ""
+					*open = next
+				}
+				if *open || r.Hovered() || r.FocusVisible() {
+					r.Background(wash)
+				}
+				r.Children(func() {
+					if open == &a.providerOpen {
+						a.harnessIcon(c, 16, muted)
+					} else {
+						glyph(c, "folder").Size(14, 14).TextColor(muted)
+					}
+					ui.Text(c, title).FontSize(13).TextColor(ink).Grow(1)
+					ui.Text(c, value).FontSize(12).TextColor(muted).MaxWidth(122).MaxLines(1).Ellipsis("…")
+					glyph(c, "alt-arrow-right").Size(12, 12).TextColor(faint)
+				})
+				ui.PopoverBase(c.Key(title+"-choices"), r, open, func(sub ui.Element) {
+					a.pickerSurface(sub.AttachTo(r, ui.AnchorTopRight, ui.AnchorTopLeft).MarginLeft(7), 268)
+					sub.Padding(5).Gap(3).Children(func() {
+						ui.TextInput(c.Key(title+"-search"), &a.projectQuery).AutoFocus().FillWidth().Placeholder("Search " + strings.ToLower(title) + "s…")
+						ui.Scroll(c.Key(title + a.projectQuery)).FillWidth().MaxHeight(224).Children(draw)
+					})
+				})
+			}
+			matches := func(s string) bool { return strings.Contains(strings.ToLower(s), strings.ToLower(a.projectQuery)) }
+			section("Agent", a.name, &a.providerOpen, !a.busy, func() {
+				found := false
 				for _, key := range slices.Sorted(maps.Keys(acp.Providers)) {
-					if nav(c.Key(key), "monitor", acp.Providers[key].Name, key == a.key && a.h != nil) {
+					name := acp.Providers[key].Name
+					if !matches(name) {
+						continue
+					}
+					found = true
+					if nav(c.Key(key), a.lua.Adapters[key].Icon, name, key == a.key && a.h != nil) {
+						a.sourceOpen = false
 						a.connect(key)
+						return
 					}
 				}
+				if !found {
+					completionHeading(c, "No matching agents")
+				}
 			})
-		})
-		label := "All projects"
-		if a.scope != "" {
-			label = filepath.Base(a.scope)
-		}
-		project := flat(c, label+"  ⌄").Grow(1).MinWidth(0).MaxLines(1).Ellipsis("…").Tooltip(a.scope).Disabled(a.busy || !a.caps.List)
-		project.ContextMenu(func(m *ui.Menu) { a.pluginMenu(c, m, "project", props{"cwd": a.scope}) })
-		if project.Clicked() {
-			a.projectOpen = !a.projectOpen
-		}
-		popover(c, project, &a.projectOpen, func() {
-			ui.Column(c).Width(296).Gap(4).Children(func() {
-				ui.TextInput(c.Key("scope"), &a.projectQuery).AutoFocus().FillWidth().Placeholder("Search projects")
+			canList := a.caps.List && !a.busy
+			section("Project", label, &a.projectOpen, canList, func() {
+				found := false
+				for _, dir := range a.projects {
+					if !matches(dir) {
+						continue
+					}
+					found = true
+					if nav(c.Key(dir), "folder", filepath.Base(dir)+"  ·  "+filepath.Dir(dir), dir == a.scope) {
+						a.selectScope(dir)
+						return
+					}
+				}
+				if !found {
+					completionHeading(c, "No matching projects")
+				}
+			})
+			if canList {
+				ui.Row(c).Height(1).FillWidth().Background(edge).MarginY(4)
+				if nav(c, "plus", "Open project…", false) {
+					a.sourceOpen = false
+					a.chooseFolder()
+				}
 				if nav(c, "grid", "All projects", a.scope == "") {
 					a.selectScope("")
 				}
-				if nav(c, "plus", "Open folder…", false) {
-					a.projectOpen = false
-					a.chooseFolder()
-				}
-				ui.Scroll(c.Key(a.projectQuery)).FillWidth().Height(225).Children(func() {
-					for _, dir := range a.projects {
-						if !strings.Contains(strings.ToLower(dir), strings.ToLower(a.projectQuery)) {
-							continue
-						}
-						if nav(c.Key(dir), "folder", filepath.Base(dir)+"  ·  "+filepath.Dir(dir), dir == a.scope) {
-							a.selectScope(dir)
-						}
-					}
-				})
-			})
+			}
 		})
 	})
 }
