@@ -49,7 +49,28 @@ func Run() {
 	relay := flag.Bool("mcp", false, "connect an MCP stdio client to the running desktop")
 	key := flag.String("agent", acp.Default, "registered ACP provider")
 	safe := flag.Bool("safe-mode", false, "start with bundled UI only")
+	inspect := flag.Bool("check-zeron", false, "check a Zeron package directory without installing it")
+	service := flag.String("service-stdio", "", "serve one approved Luau plugin over JSON lines without opening a window")
 	flag.Parse()
+	if *service != "" {
+		if *safe || *relay || *inspect || flag.NArg() != 0 {
+			log.Fatal("usage: ravin --service-stdio plugin-id")
+		}
+		if err := plugins.ServeStdio(*service, os.Stdin, os.Stdout); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	if *inspect {
+		if flag.NArg() != 1 {
+			log.Fatal("usage: ravin --check-zeron directory")
+		}
+		if err := plugins.InspectZeron(flag.Arg(0)); err != nil {
+			log.Fatal(err)
+		}
+		log.Print("Zeron static checks passed; no plugin code executed")
+		return
+	}
 	if *relay {
 		home, err := os.UserHomeDir()
 		if err != nil {
@@ -58,6 +79,40 @@ func Run() {
 		if err = bridge.Relay(plugins.ConfigDir(home), flag.Arg(0)); err != nil {
 			log.Fatal(err)
 		}
+		return
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		log.Fatal(err)
+	}
+	link := isSessionLink(flag.Arg(0))
+	if flag.NArg() > 1 {
+		log.Fatal("usage: ravin [directory or session link]")
+	}
+	explicitDir := flag.NArg() > 0 && !link
+	if explicitDir {
+		cwd, err = filepath.Abs(flag.Arg(0))
+		if err != nil {
+			log.Fatal(err)
+		}
+		if info, err := os.Stat(cwd); err != nil {
+			log.Fatal(err)
+		} else if !info.IsDir() {
+			log.Fatalf("not a directory: %s", cwd)
+		}
+	}
+	// The child starts without terminal handles and with Ravin as its parent.
+	if term.IsTerminal(os.Stdin.Fd()) || term.IsTerminal(os.Stdout.Fd()) || term.IsTerminal(os.Stderr.Fd()) || shellParent() {
+		exe, err := os.Executable()
+		if err != nil {
+			log.Fatal(err)
+		}
+		cmd := exec.Command(exe, os.Args[1:]...)
+		cmd.SysProcAttr = detachedProcess()
+		if err := cmd.Start(); err != nil {
+			log.Fatal(err)
+		}
+		cmd.Process.Release()
 		return
 	}
 	s, err := plugins.New()
@@ -70,25 +125,6 @@ func Run() {
 	spec, ok := acp.Providers[*key]
 	if !ok {
 		log.Fatalf("unknown ACP provider: %s", *key)
-	}
-	cwd, err := os.Getwd()
-	if err != nil {
-		log.Fatal(err)
-	}
-	link := isSessionLink(flag.Arg(0))
-	if flag.NArg() > 1 {
-		log.Fatal("usage: ravin [directory or session link]")
-	}
-	if flag.NArg() > 0 && !link {
-		cwd, err = filepath.Abs(flag.Arg(0))
-		if err != nil {
-			log.Fatal(err)
-		}
-		if info, err := os.Stat(cwd); err != nil {
-			log.Fatal(err)
-		} else if !info.IsDir() {
-			log.Fatalf("not a directory: %s", cwd)
-		}
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -104,7 +140,7 @@ func Run() {
 	a.ctx = ctx
 	a.setup(filepath.Dir(dir))
 	a.launchDir = cwd
-	a.explicitDir = !link && (flag.NArg() > 0 || term.IsTerminal(os.Stdin.Fd()) || term.IsTerminal(os.Stdout.Fd()) || shellParent())
+	a.explicitDir = explicitDir
 	if link {
 		a.sessionLink = flag.Arg(0)
 	}

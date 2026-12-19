@@ -1,0 +1,14 @@
+{
+  "id": "hello-fence",
+  "name": "Hello fence",
+  "version": "1.0.0",
+  "entry": "init.luau",
+  "permissions": ["ui.change"],
+  "settings": [
+    {"id":"heading", "kind":"text", "label":"Heading", "default":"Greeting"},
+    {"id":"visible", "kind":"switch", "label":"Show heading", "default":true},
+    {"id":"padding", "kind":"number", "label":"Padding", "min":0, "max":32, "step":2, "default":12},
+    {"id":"color", "kind":"choice", "label":"Heading color", "options":[{"label":"Accent","value":"$accent"},{"label":"Muted","value":"$text.secondary"}]}
+  ],
+  "ui": {"change": [".md-code.lang-hello"]}
+}

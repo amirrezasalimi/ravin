@@ -370,6 +370,9 @@ func (a *app) nativeSection(c *ui.Context) {
 					a.managePackage(pkg.ID, true)
 				}
 			})
+			if pkg.Enabled && pkg.Blocked == "" && len(pkg.Settings) > 0 {
+				a.packageSettings(c.Key("settings:"+pkg.Digest), pkg)
+			}
 			for _, permission := range pkg.Permissions {
 				allowed := slices.Contains(selected, permission)
 				setting(c.Key(pkg.ID+":"+permission), permission, "", func() {

@@ -1,0 +1,8 @@
+{
+  "id": "isolated-toolbar",
+  "version": "1.0.0",
+  "name": "Isolated toolbar",
+  "runtime": "luau",
+  "entry": "init.luau",
+  "permissions": ["ui.add"]
+}

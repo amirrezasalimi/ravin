@@ -14,6 +14,7 @@ v.install(function(json,slots,panels,views,pipelines)
   function v.place(spec)
     local at=assert(spec.at)
     assert(spec.before or spec.after or spec.replace,'empty placement')
+    if at=='codeBlock' or at=='codeBlock.body' then v.hasCode=true end
     places[at]=places[at] or {}
     add(places[at],spec)
   end
@@ -294,8 +295,8 @@ v.install(function(json,slots,panels,views,pipelines)
     assert(not active[name],'recursive tool call: '..name)
     assert(type(args)=='table','expected tool arguments')
     for key in pairs(args) do assert(handler.fields[key],'unexpected argument: '..tostring(key)) end
-    for key,kind in pairs(handler.fields) do
-      local value=args[key]
+    local function validate(value,field,key)
+      local kind=field.type
       local valid=type(value)==kind
       if kind=='integer' then valid=type(value)=='number' and value%1==0 end
       if kind=='array' or kind=='object' then
@@ -306,6 +307,15 @@ v.install(function(json,slots,panels,views,pipelines)
         end
       end
       assert(valid,'expected '..kind..' argument: '..key)
+      if kind=='object' and field.properties then
+        for _,name in ipairs(field.required or {}) do assert(value[name]~=nil,'missing argument: '..key..'.'..name) end
+        for name,child in pairs(value) do validate(child,assert(field.properties[name],'unexpected argument: '..name),key..'.'..name) end
+      elseif kind=='array' and field.items then
+        for i,child in ipairs(value) do validate(child,field.items,key..'['..i..']') end
+      end
+    end
+    if handler.schema then validate(args,handler.schema,'input') else
+      for key,kind in pairs(handler.fields) do validate(args[key],{type=kind},key) end
     end
     local previous=toolContext
     active[name],toolContext=true,ctx
@@ -365,7 +375,7 @@ v.install(function(json,slots,panels,views,pipelines)
       add(tools,{owner=owner,name=id,description=spec.description,input=input})
       local fields={}
       for _,field in ipairs(input) do fields[field.name]=field.kind end
-      handlers[id]={run=spec.run,fields=fields}
+      handlers[id]={run=spec.run,fields=fields,schema=spec.schema}
     end
     for name,fn in pairs(ui) do api.ui[name]=fn end
     for _,name in ipairs({'command','on','use','emit','page','panel','component','override','action','place','slot','extend','menu','tab','openTab','compose','replaceSelection','attach','review','dock','showDock','notice','shortcut','block','code','state','shared','computed','service','services','effect','dispose','send','trigger','after','interval','debounce','throttle','translate'}) do
@@ -438,17 +448,198 @@ v.install(function(json,slots,panels,views,pipelines)
     end
     return api
   end
+  local settingListeners,settingStatus={},{}
+  function v.settingStatus(owner) return json.encode(settingStatus[owner] or {}) end
+  function v.changeSetting(raw)
+    local event=json.decode(raw)
+    local update=assert(settingListeners[event.owner],'unknown settings owner')
+    update(event.id,event.value)
+  end
+  local function exposeSettings(z,owner,values)
+    local listeners={}
+    local statuses={}
+    settingStatus[owner]=statuses
+    function z.set_status(id,status)
+      assert(values[id]~=nil,'unknown setting: '..tostring(id))
+      if status==nil then statuses[id]=nil;return end
+      statuses[id]={badge=tostring(status.badge or ''),text=tostring(status.text or '')}
+    end
+    function z.setting(id)
+      assert(values[id]~=nil,'unknown setting: '..tostring(id))
+      local function read() return values[id] end
+      return {get=read,peek=read}
+    end
+    function z.on_setting(fn)
+      assert(type(fn)=='function')
+      local i=#listeners+1
+      listeners[i]=fn
+      return function() listeners[i]=false end
+    end
+    settingListeners[owner]=function(id,value)
+      local old=values[id]
+      values[id]=value
+      local failure
+      for i=1,#listeners do
+        if listeners[i] then
+          local ok,err=pcall(listeners[i],id,value,old)
+          if not ok then failure=owner..': '..tostring(err) end
+        end
+      end
+      if failure then error(failure) end
+    end
+  end
   -- Isolate package globals and library mutations. This is a cooperative
   -- boundary in the UI VM, not a sandbox for untrusted Lua.
+  function v.loadIsolatedUI()
+    local api=packageAPI()
+    local z,u=v.compatPanel(api,manifest.ID,manifest.Granted,manifest.Zeron)
+    local tree,busy,last
+    local function request(op,args)
+      if busy then return end
+      busy=true
+      api.job('luauUI',op,function(raw,err)
+        busy=false
+        tree=nil
+        if err then error(err) end
+        local revision,body=json.decode(raw):match('^(%d+)\n(.*)$')
+        assert(revision and #body<=40000,'invalid UI response')
+        local records={}
+        for line in body:gmatch('[^\n]+') do
+          assert(#records<64,'too many widgets')
+          records[#records+1]=line
+        end
+        if #records==0 then return end
+        local index=0
+        local function parse(depth)
+          assert(depth<=8,'widget depth exceeded')
+          index=index+1
+          local action=index
+          local kind,label=assert(records[index]):match('^(%a+):(.*)$')
+          assert(label and #label<=512,'invalid widget')
+          if kind=='row' or kind=='column' then
+            local children={}
+            assert(label:match('^%d+$') and tonumber(label)<=64)
+            for i=1,tonumber(label) do children[i]=parse(depth+1) end
+            return function()
+              local nodes={}
+              for i,child in ipairs(children) do nodes[i]=child() end
+              return u[kind](nodes)
+            end
+          end
+          if kind=='button' then return function()
+            return u.button{label,on_click=function()
+              request('click',{action=action,revision=tonumber(revision)})
+            end}
+          end end
+          assert(kind=='text' or kind=='icon' or kind=='heading','unsupported widget')
+          return function() return u[kind](label) end
+        end
+        local result=parse(1)
+        assert(index==#records,'unexpected extra widgets')
+        tree=result
+      end,{value=args})
+    end
+    z.place{at='#titlebar-actions',before=function()
+      local appearance=z.get('appearance')
+      if not busy and appearance~=last then
+        last=appearance
+        request('render',{appearance=appearance})
+      end
+      if tree then return tree() end
+    end}
+  end
   function v.loadPackage(chunk)
     local env={ravin=packageAPI(),assert=assert,error=error,ipairs=ipairs,pairs=pairs,
       next=next,pcall=pcall,select=select,tonumber=tonumber,tostring=tostring,
       type=type,unpack=unpack,xpcall=xpcall}
     env.veyr=env.ravin
-    env.zeron,env.ui,env.require=v.compatPanel(env.ravin,manifest.ID,manifest.Granted)
+    local imported=manifest.Zeron or manifest.Origin=='Zeron panel import'
+    env.zeron,env.ui,env.require=v.compatPanel(env.ravin,manifest.ID,manifest.Granted or {},imported)
+    if imported then exposeSettings(env.zeron,manifest.ID,manifest.Values or {}) end
+    if imported then
+      local api,z=env.ravin,env.zeron
+      z.db={}
+      for _,op in ipairs({'exec','query'}) do
+        z.db[op]=function(sql,params)
+          assert(type(sql)=='string' and (not params or type(params)=='table'),'expected SQL and parameter list')
+          return {after=function(_,resolve,reject)
+            assert(type(resolve)=='function')
+            return api.job('db',op,function(raw,err)
+              if err then if reject then reject(err) else error(err) end
+              else resolve(json.decode(raw)) end
+            end,{value={sql=sql,params=params or {}}})
+          end}
+        end
+      end
+      local declared={}
+      for _,spec in ipairs(manifest.Zeron and manifest.Zeron.tools or {}) do declared[spec.name]=spec end
+      local sessions=false
+      for _,grant in ipairs(manifest.Granted or {}) do if grant=='sessions.read' then sessions=true end end
+      function z.tool(tool)
+        local spec=assert(declared[tool.name],'undeclared tool')
+        local run=assert(tool.run,'missing tool callback')
+        local input={}
+        for name,field in pairs(spec.input.properties or {}) do input[name]=field.type end
+        api.tool(tool.name,{description=spec.description,input=input,schema=spec.input,run=function(ctx,args)
+          local result=run(args,{chat=sessions and ctx and ctx.session or nil})
+          if result~=nil then return json.decode(json.encode(result)) end
+        end})
+      end
+    end
+    if imported then
+      local preference=env.ravin.preference
+      local stores={}
+      function env.zeron.store(key,default)
+        assert(type(key)=='string' and default~=nil,'expected key and default')
+        if not stores[key] then
+          local item=preference(key,{default=default})
+          stores[key]={get=item.get,peek=item.get,set=function(_,value) item.update(value) end,
+            update=function(_,fn) item.update(fn(item.get())) end}
+        end
+        return stores[key]
+      end
+    end
+    if imported and manifest.Service then
+      local job=env.ravin.job
+      function env.zeron.service(device)
+        assert(not device or device=='local','only local services are supported')
+        return {call=function(_,name,args)
+          local success,failure
+          local cancel=job('service',name,function(raw,err)
+            if err then
+              if failure then failure(err) else error(err) end
+            elseif success then success(json.decode(raw)) end
+          end,{value=args or {}})
+          return {after=function(_,fn,fail) success,failure=fn,fail;return cancel end}
+        end}
+      end
+    end
+    if imported then env.ravin,env.veyr=nil,nil end
     for name,lib in pairs({math=math,string=string,table=table}) do
       env[name]={}
       for k,fn in pairs(lib) do env[name][k]=fn end
+    end
+    if imported and manifest.Modules then
+      local sources,sdk,cache,loading=manifest.Modules,env.require,{},{}
+      local function loader(dir)
+        return function(name)
+          if name=='./zeron' or name:sub(1,2)~='./' then return sdk(name) end
+          local key=dir..name:sub(3):gsub('%.luau$','')..'.luau'
+          if cache[key]~=nil then return cache[key] end
+          assert(not loading[key],'circular import: '..key)
+          local source=assert(sources[key],'module not staged: '..key)
+          local fn=assert(loadstring(source,'@'..key,'t'))
+          setfenv(fn,setmetatable({require=loader(key:match('^.*/') or '')},{__index=env}))
+          loading[key]=true
+          local ok,value=pcall(fn)
+          loading[key]=nil
+          if not ok then error(value,0) end
+          assert(value~=nil,'expected module return value: '..key)
+          cache[key]=value
+          return value
+        end
+      end
+      env.require=loader('')
     end
     setfenv(chunk,env)
     chunk()
@@ -468,10 +659,10 @@ v.install(function(json,slots,panels,views,pipelines)
   end
   function v.changed(old,new)
     if not old then return end
-    for _,key in ipairs({'draft','page','section','preferences','files','theme','light','width','height','busy','asking','tab','session','cwd','focused','dock','reducedMotion'}) do
+    for _,key in ipairs({'provider','connected','draft','page','section','preferences','files','theme','light','width','height','busy','asking','tab','session','cwd','focused','dock','reducedMotion'}) do
       if old[key]~=new[key] then v.emit('change:'..key,{value=new[key],old=old[key],session=new.session,tab=new.tab}) end
     end
-    for _,key in ipairs({'options','usage','selectors','tabs','docks','panel','selection','chips'}) do
+    for _,key in ipairs({'accounts','meters','options','usage','selectors','tabs','docks','panel','selection','chips'}) do
       if (v.hooks['change:'..key] or pipelines['change:'..key]) and json.encode(old[key])~=json.encode(new[key]) then
         v.emit('change:'..key,{value=new[key],old=old[key]})
       end

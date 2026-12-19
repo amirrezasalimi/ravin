@@ -50,9 +50,15 @@ func scriptedProvider(key, command string, spec plugins.Adapter) Provider {
 		}
 	}
 	if slices.Contains(spec.Operations, "activateAccount") {
-		p.ActivateAccount = func(ctx context.Context, dir, id string) error {
+		p.ActivateAccount = func(ctx context.Context, dir, id, model string) error {
 			var ok bool
-			return a.call(ctx, dir, "activateAccount", object{"id": id}, &ok)
+			if err := a.call(ctx, dir, "activateAccount", object{"id": id, "model": model}, &ok); err != nil {
+				return err
+			}
+			if !ok {
+				return fmt.Errorf("provider did not confirm the account switch")
+			}
+			return nil
 		}
 	}
 	if slices.Contains(spec.Operations, "renameAccount") {

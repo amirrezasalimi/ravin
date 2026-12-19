@@ -12,7 +12,7 @@ type Provider struct {
 	SessionAccess   func(ctx context.Context, dir, id, current, next string) (string, error)
 	InstallQuota    func() error
 	Quota           func(context.Context, string, string) (Quota, error)
-	ActivateAccount func(context.Context, string, string) error
+	ActivateAccount func(context.Context, string, string, string) error
 	AuthFailure     func(context.Context, string, string, time.Time) string
 	RenameAccount   func(context.Context, string, string, string) error
 	CompactModel    func(*string) (string, error)
@@ -103,6 +103,7 @@ type Command struct {
 	Input             *struct{ Hint string }
 }
 type Event struct {
+	SessionInfo  *Session
 	Form         *Form
 	FailedPrompt bool
 	Compaction   string

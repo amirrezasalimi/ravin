@@ -13,6 +13,7 @@ require (
 	github.com/creack/pty v1.1.24
 	github.com/ebitengine/purego v0.11.3
 	github.com/egoist/mygo v0.11.1
+	github.com/ncruces/go-sqlite3 v0.35.6
 	github.com/gen2brain/webp v0.6.4
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/tailscale/hujson v0.0.0-20261214173757-8cf2fc3ee7af
@@ -37,6 +38,8 @@ require (
 	github.com/lucasb-eyer/go-colorful v1.4.1 // indirect
 	github.com/mattn/go-runewidth v0.0.30 // indirect
 	github.com/muesli/cancelreader v0.2.2 // indirect
+	github.com/ncruces/go-sqlite3-wasm/v6 v6.3.35304 // indirect
+	github.com/ncruces/julianday v1.0.0 // indirect
 	github.com/rivo/uniseg v0.4.7 // indirect
 	github.com/segmentio/asm v1.1.3 // indirect
 	github.com/segmentio/encoding v0.5.4 // indirect

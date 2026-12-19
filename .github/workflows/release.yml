@@ -61,6 +61,28 @@ jobs:
           New-Item -ItemType Directory resources\windows
           Copy-Item _luajit\src\lua51.dll resources\windows\
           Copy-Item _luajit\COPYRIGHT resources\windows\LuaJIT-LICENSE.txt
+      - name: Build isolated Luau helper and include licenses
+        shell: bash
+        working-directory: cmd/ravin-luau
+        env:
+          CGO_ENABLED: '1'
+        run: |
+          go mod download
+          dep=$(go list -m -f '{{.Dir}}' github.com/Leoj030/go-luau)
+          cp "$dep/LICENSE" ../../resources/licenses/go-luau.txt
+          cp "$dep"/luau/LICENSE-*.txt ../../resources/licenses/
+          case "$RUNNER_OS" in
+            macOS)
+              for arch in arm64 amd64; do
+                mkdir -p "../../resources/darwin-$arch"
+                GOARCH="$arch" go build -o "../../resources/darwin-$arch/ravin-luau" .
+              done ;;
+            Linux)
+              mkdir -p ../../resources/linux
+              go build -o ../../resources/linux/ravin-luau . ;;
+            Windows)
+              go build -ldflags='-extldflags=-static' -o ../../resources/windows/ravin-luau.exe . ;;
+          esac
       - name: Package with MyGo
         shell: bash
         env:
@@ -68,6 +90,9 @@ jobs:
         run: |
           : "${MYGO_UPDATER_PRIVATE_KEY:?Missing update signing key}"
           go tool mygo build -platform "${{ matrix.platform }}" -version "$GITHUB_REF_NAME" -o dist .
+          archive=$(find dist -name 'ravin-*.tar.gz' -print -quit)
+          tar -tzf "$archive" > "$RUNNER_TEMP/ravin-files.txt"
+          grep -E '(^|/)ravin-luau(\.exe)?$' "$RUNNER_TEMP/ravin-files.txt"
       - uses: actions/upload-artifact@v7
         with:
           name: ravin-${{ runner.os }}

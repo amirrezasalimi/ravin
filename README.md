@@ -43,6 +43,12 @@ Drag a sidebar chat onto any edge of a conversation to group up to six chats in 
 > [!NOTE]
 > **Lua plugins and scripting are highly experimental.** The [plugin API](docs/plugins.md) may change between releases, so your scripts may need updates.
 
+For a small Zeron-compatible example, try [Hello fence](examples/hello-fence). It replaces only Markdown blocks tagged `hello`. See [supported imports and permissions](docs/plugins.md#panel-tabs) before installing a plugin.
+
+[Persistent counter](examples/plugin-counter) demonstrates plugin-owned SQLite storage and a read-only agent tool. See [plugin data and headless services](docs/plugins.md#plugin-data-and-headless-services) for grants, limits and examples.
+
+[Isolated toolbar](examples/isolated-toolbar) and [Local counter](examples/local-counter) demonstrate [Luau UI and service workers](docs/plugins.md#panel-tabs). Release builds bundle the helper; source builds need a separate helper build. The desktop remains CGO-free. Run `ravin --check-zeron directory` for a read-only import check.
+
 ## Install
 
 ### 1. Set up OpenCode
@@ -86,7 +92,7 @@ Open Ravin, choose **New chat**, and send your first message. If Ravin was alrea
 
 Open the installed app once (on macOS, drag **Ravin** to **Applications** first), then open a new terminal. Ravin checks for the `ravin` command on launch. If it's missing, Ravin links it in `~/.local/bin` and updates your shell profile as needed on macOS and Linux, or adds its installation folder to your user `Path` on Windows.
 
-Run `ravin` or `ravin .` to open the current directory, or `ravin "path/to/project"` to open another folder. Desktop launches restore your last workspace.
+Run `ravin` to restore your last workspace, just like opening the desktop app. Use `ravin .` to open the current directory or `ravin "path/to/project"` to open another folder. The command returns immediately, so you can close the terminal while Ravin stays open.
 
 Release builds [check for updates](docs/guide.md#updates) on launch and every 30 minutes. Click the download icon beside **Settings** to read the release notes and update.
 

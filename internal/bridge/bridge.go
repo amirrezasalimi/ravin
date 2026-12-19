@@ -67,6 +67,9 @@ func (b *Bridge) Replace(tools []plugins.Tool, call Call) {
 		}
 		sort.Strings(required)
 		schema := map[string]any{"type": "object", "properties": fields, "required": required, "additionalProperties": false}
+		if tool.Schema != nil {
+			schema = tool.Schema
+		}
 		mcp.AddTool(b.server, &mcp.Tool{Name: tool.Name, Description: tool.Description, InputSchema: schema},
 			func(ctx context.Context, _ *mcp.CallToolRequest, args map[string]any) (*mcp.CallToolResult, any, error) {
 				value, err := call(ctx, tool.Name, args)

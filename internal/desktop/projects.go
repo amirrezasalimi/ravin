@@ -87,6 +87,7 @@ func (a *app) connect(key string) {
 			go func() { <-a.ctx.Done(); h.Close() }()
 		}
 		var rows []acp.Session
+		listStarted := time.Now()
 		if caps.List {
 			rows, err = h.List(next.scope)
 		}
@@ -109,7 +110,7 @@ func (a *app) connect(key string) {
 				a.hook("session", next.sid)
 			}
 			if err == nil {
-				a.installList(rows)
+				a.installList(rows, listStarted)
 			}
 			a.warmTab()
 		})
@@ -206,32 +207,77 @@ func (a *app) chooseFolder() {
 	}()
 }
 
-// A successful prompt can precede the agent's session/list index update.
-// Use the confirmed ID until the provider supplies its title and ordering.
-func (a *app) showNewSession(id, dir string) {
-	if id == "" {
+// A title can arrive before the first chunk, or after the final session/list.
+func (a *app) updateSessionInfo(info acp.Session) {
+	id := info.SessionID
+	if id == "" || !a.caps.List {
 		return
 	}
-	for i := range a.sessions {
-		if a.sessions[i].SessionID == id {
-			return
-		}
+	if a.index == nil {
+		a.index = make(map[string]acp.Session)
 	}
 	row := a.index[id]
+	if info.Title != "" {
+		row.Title = info.Title
+	}
+	if info.UpdatedAt != "" {
+		row.UpdatedAt = info.UpdatedAt
+	}
+	a.index[id] = row
+	for i := range a.sessions {
+		if a.sessions[i].SessionID == id {
+			a.sessions[i] = row
+			a.sidebarRows = nil
+			break
+		}
+	}
+}
+
+// A response can precede the agent's session/list index update. Keep only
+// the confirmed IDs missing from that index, across project switches.
+func (a *app) showNewSession(id, dir string) {
+	row := a.index[id]
+	if id == "" || row.SessionID != "" {
+		return
+	}
 	row.SessionID, row.Cwd = id, dir
-	row.UpdatedAt = time.Now().Format(time.RFC3339)
+	if row.UpdatedAt == "" {
+		row.UpdatedAt = time.Now().Format(time.RFC3339)
+	}
 	if a.index == nil {
 		a.index = make(map[string]acp.Session)
 	}
 	a.index[id] = row
+	a.unlisted = append(a.unlisted, id)
+	if a.scope != "" && a.scope != dir {
+		return
+	}
 	a.sessions = append([]acp.Session{row}, a.sessions...)
 	a.sidebarRows = nil
-	a.sidebarReveal = id
+	if a.sid == id {
+		a.sidebarReveal = id
+	}
 }
 
-// Only the agent owns saved chats and their titles.
-func (a *app) installList(rows []acp.Session) {
-	a.sessions = rows
+func (a *app) visibleSessions(rows []acp.Session) []acp.Session {
+	var recent []acp.Session
+	for _, id := range slices.Backward(a.unlisted) {
+		if row := a.index[id]; a.scope == "" || row.Cwd == a.scope {
+			recent = append(recent, row)
+		}
+	}
+	if len(recent) == 0 {
+		return rows
+	}
+	return append(recent, rows...)
+}
+
+// A slower, older request must not undo a newer list that confirmed a chat.
+func (a *app) installList(rows []acp.Session, started time.Time) {
+	if started.Before(a.lastList) {
+		return
+	}
+	a.lastList = started
 	a.sidebarRows = nil
 	if a.index == nil {
 		a.index = map[string]acp.Session{}
@@ -245,10 +291,18 @@ func (a *app) installList(rows []acp.Session) {
 			dirs[d] = true
 		}
 	}
-	for _, r := range rows {
+	for i, r := range rows {
+		if len(a.unlisted) > 0 && slices.Contains(a.unlisted, r.SessionID) {
+			a.unlisted = slices.DeleteFunc(a.unlisted, func(id string) bool { return id == r.SessionID })
+			if r.Title == "" {
+				r.Title = a.index[r.SessionID].Title
+				rows[i] = r
+			}
+		}
 		a.index[r.SessionID] = r
 		dirs[r.Cwd] = true
 	}
+	a.sessions = a.visibleSessions(rows)
 	a.projects = nil
 	for d := range dirs {
 		if filepath.IsAbs(d) {
@@ -290,27 +344,34 @@ func (a *app) selectScope(dir string) {
 	a.sourceOpen = false
 	a.providerOpen = false
 	a.projectQuery = ""
-	if a.busy || a.h == nil || !a.caps.List {
+	if a.tabsLocked() || a.h == nil || !a.caps.List {
 		return
 	}
-	a.task(func() error {
-		rows, err := a.h.List(dir)
-		if err == nil {
-			a.update(func() {
-				a.scope = dir
-				a.archiveOpen, a.marked, a.renaming = false, nil, ""
-				a.workspaceDirty = true
-				a.filter = ""
-				a.preferences = false
-				a.page = ""
-				a.installList(rows)
-				if dir != "" && dir != a.cwd {
-					a.visit("")
-				}
-			})
-		}
-		return err
-	})
+	// Navigation must not use taskThen: it clears the selected turn's permissions.
+	a.scopeRequest++
+	request, conn, h := a.scopeRequest, a.connection, a.h
+	a.scope = dir
+	a.archiveOpen, a.marked, a.renaming = false, nil, ""
+	a.workspaceDirty = true
+	a.filter, a.page, a.preferences = "", "", false
+	a.sessions, a.sidebarRows = a.visibleSessions(nil), nil
+	if dir != "" && dir != a.cwd {
+		a.visit("")
+	}
+	go func() {
+		started := time.Now()
+		rows, err := h.List(dir)
+		a.update(func() {
+			if request != a.scopeRequest || conn != a.connection || a.scope != dir {
+				return
+			}
+			if err != nil {
+				a.notice, a.noticeUntil = err.Error(), time.Now().Add(5*time.Second)
+				return
+			}
+			a.installList(rows, started)
+		})
+	}()
 }
 
 func (a *app) sourcePicker(c *ui.Context) {
@@ -318,7 +379,7 @@ func (a *app) sourcePicker(c *ui.Context) {
 	if a.scope != "" {
 		label = filepath.Base(a.scope)
 	}
-	trigger := ui.Row(c.Key("workspace")).FillWidth().Height(30).PaddingX(7).Gap(7).AlignItems(ui.Center).Radius(8).Focusable().Label("Switch workspace").Tooltip(a.name + " / " + label).Cursor(ui.CursorPointer).Disabled(a.busy)
+	trigger := ui.Row(c.Key("workspace")).FillWidth().Height(30).PaddingX(7).Gap(7).AlignItems(ui.Center).Radius(8).Focusable().Label("Switch workspace").Tooltip(a.name + " / " + label).Cursor(ui.CursorPointer).Disabled(a.tabsLocked())
 	trigger.ContextMenu(func(m *ui.Menu) { a.pluginMenu(c, m, "project", props{"cwd": a.scope}) })
 	if trigger.Clicked() {
 		a.sourceOpen = !a.sourceOpen
@@ -367,7 +428,7 @@ func (a *app) sourcePicker(c *ui.Context) {
 				})
 			}
 			matches := func(s string) bool { return strings.Contains(strings.ToLower(s), strings.ToLower(a.projectQuery)) }
-			section("Agent", a.name, &a.providerOpen, !a.busy, func() {
+			section("Agent", a.name, &a.providerOpen, !a.busy && len(a.activeTurns) == 0, func() {
 				found := false
 				for _, key := range slices.Sorted(maps.Keys(acp.Providers)) {
 					name := acp.Providers[key].Name
@@ -385,7 +446,7 @@ func (a *app) sourcePicker(c *ui.Context) {
 					completionHeading(c, "No matching agents")
 				}
 			})
-			canList := a.caps.List && !a.busy
+			canList := a.caps.List && !a.tabsLocked()
 			section("Project", label, &a.projectOpen, canList, func() {
 				found := false
 				for _, dir := range a.projects {

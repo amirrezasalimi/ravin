@@ -200,9 +200,20 @@ function operations.authFailure(req,run,json)
   return ''
 end
 
-function operations.activateAccount(req,run)
+function operations.activateAccount(req,run,json)
+  local provider=req.model:match('^([^/]+)/')
+  local integration
+  for _,p in ipairs(get(run,json,'/api/provider')) do
+    if p.id==provider then integration=p.integrationID; break end
+  end
+  assert(integration,'Cannot identify the current model provider. Refresh quota and try again.')
   local raw,err=run({'api','post','/api/credential/'..escape(req.id)..'/activate'})
   assert(raw,err)
+  -- Activation returns 204. Check the effective connection, not just the exit code.
+  local info=get(run,json,'/api/integration/'..escape(integration))
+  local active=(info.connections or {})[1]
+  assert(active and active.type=='credential' and active.id==req.id,
+    'OpenCode did not select this account. Check the active connection in OpenCode.')
   return true
 end
 function operations.renameAccount(req,run,json)

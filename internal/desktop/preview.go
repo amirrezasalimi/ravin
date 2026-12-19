@@ -49,7 +49,7 @@ func Run() {
 	if mode := os.Getenv("RAVIN_PREVIEW_PANEL"); mode != "" {
 		a.device = "Jarvis’s MacBook Air"
 		a.sessions[2].Cwd = a.cwd
-		a.installList(a.sessions)
+		a.installList(a.sessions, time.Now())
 		a.windowControls = trafficLights(nil)
 		doc := &panelDocument{preview: mode == "markdown"}
 		doc.setCode("GAME_DESIGN.md", "# Design notes\n\nExplore the valley and record the constellations.\n\n- Map the paths\n- Collect stars\n")
@@ -289,7 +289,7 @@ func Run() {
 			a.draft = "لطفاً ادامه بده"
 		}
 		a.opts.Light = name == "light"
-		a.installList(a.sessions)
+		a.installList(a.sessions, time.Now())
 		a.picker = ""
 		a.workOpen = name == "work"
 		a.projectOpen = name == "projects"
@@ -396,7 +396,7 @@ func (a *app) readmePreview() {
 			a.tabs = append(a.tabs, chatTab{key: i, dir: dir, id: id})
 		}
 	}
-	a.installList(sessions)
+	a.installList(sessions, time.Now())
 	a.settings["1"][1].Options = []acp.Choice{{Name: "Build", Value: "Build"}, {Name: "Plan", Value: "Plan"}}
 	a.messages = []acp.Event{
 		{Role: "You", Text: "Some events appear twice in the activity feed. Can you fix that?"},

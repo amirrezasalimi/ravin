@@ -23,13 +23,20 @@ import (
 )
 
 type Package struct {
+	Assets                      map[string][]byte `json:",omitempty"`
+	IsolatedUI                  bool              `json:",omitempty"`
+	Service                     string            `json:",omitempty"`
+	Settings                    []Setting         `json:"-"`
+	Values                      map[string]any    `json:"-"`
 	ID, Version, Author, Origin string
 	API                         int
 	Requires, Permissions       []string
-	Digest                      string   `json:"-"`
-	Enabled                     bool     `json:"-"`
-	Blocked                     string   `json:"-"`
-	Granted                     []string `json:"-"`
+	Zeron                       json.RawMessage   `json:",omitempty"`
+	Modules                     map[string]string `json:",omitempty"`
+	Digest                      string            `json:"-"`
+	Enabled                     bool              `json:"-"`
+	Blocked                     string            `json:"-"`
+	Granted                     []string          `json:"-"`
 	approval                    string
 }
 
@@ -97,55 +104,20 @@ func (p Proposal) Install(dir, replace string) error {
 func Install(dir, src, replace string) error {
 	b, err := os.ReadFile(filepath.Join(src, "plugin.json"))
 	if os.IsNotExist(err) {
-		return installPanelPackage(dir, src, replace)
+		p, code, err := inspectZeron(src)
+		if err != nil {
+			return err
+		}
+		manifest, err := json.MarshalIndent(p, "", "  ")
+		if err != nil {
+			return err
+		}
+		return installFiles(dir, replace, manifest, code)
 	}
 	if err != nil {
 		return err
 	}
 	code, err := os.ReadFile(filepath.Join(src, "main.lua"))
-	if err != nil {
-		return err
-	}
-	return installFiles(dir, replace, b, code)
-}
-
-// Import single-file panel plugins through the normal staged install and
-// digest approval path. Never evaluate a package-supplied SDK or service.
-func installPanelPackage(dir, src, replace string) error {
-	root, err := os.OpenRoot(src)
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	b, err := root.ReadFile("zeron-plugin.json")
-	if err != nil {
-		return err
-	}
-	var manifest struct {
-		ID, Version, Entry, Service string
-		Permissions                 []string
-	}
-	if err = json.Unmarshal(b, &manifest); err != nil {
-		return err
-	}
-	if manifest.Service != "" || manifest.Entry != "" && manifest.Entry != "init.luau" {
-		return fmt.Errorf("expected a single-file init.luau panel plugin without a service")
-	}
-	for _, grant := range manifest.Permissions {
-		switch grant {
-		case "ui.add", "ui.change", "panel.tabs":
-		default:
-			return fmt.Errorf("unsupported Zeron permission %q", grant)
-		}
-	}
-	code, err := root.ReadFile("init.luau")
-	if err != nil {
-		return err
-	}
-	if err = checkPackageSyntax(string(code)); err != nil {
-		return fmt.Errorf("init.luau needs LuaJIT-compatible syntax: %w", err)
-	}
-	b, err = json.MarshalIndent(Package{ID: manifest.ID, Version: manifest.Version, API: 1, Origin: "Zeron panel import", Permissions: manifest.Permissions}, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -318,6 +290,11 @@ func packages(dir string, files []source) ([]source, string, error) {
 				}
 			}
 		}
+		if p.Enabled && len(p.Zeron) > 0 {
+			if err := p.loadSettings(filepath.Dir(dir)); err != nil {
+				return nil, "", err
+			}
+		}
 		fmt.Fprint(&sig, p.Digest, p.approval)
 		all[p.ID] = source{entry, string(code), &p}
 		order = append(order, p.ID)
@@ -403,9 +380,13 @@ func (s *Runtime) Dispatch(parent context.Context, cwd, dir string, update func(
 			continue
 		}
 		var grants []string
+		var asset []byte
 		for _, p := range s.Packages {
 			if p.ID == r.Owner && p.Enabled && p.Blocked == "" {
 				grants = p.Granted
+				if r.Op == "asset" {
+					asset = p.Assets[r.Path]
+				}
 			}
 		}
 		if len(s.jobs) >= 16 {
@@ -416,6 +397,10 @@ func (s *Runtime) Dispatch(parent context.Context, cwd, dir string, update func(
 			continue
 		}
 		ctx, cancel := context.WithTimeout(s.jobContext, 15*time.Second)
+		worker := s.services[r.Owner]
+		if r.Op == "luauUI" {
+			worker = s.uiWorkers[r.Owner]
+		}
 		s.jobs[r.ID] = cancel
 		go func() {
 			defer cancel()
@@ -426,7 +411,22 @@ func (s *Runtime) Dispatch(parent context.Context, cwd, dir string, update func(
 					r.Op = "get"
 				}
 			}
-			text, err := r.run(ctx, cwd, dir, grants)
+			var text string
+			var err error
+			if r.Op == "asset" {
+				picture = true
+				if len(asset) == 0 || len(asset) > 512<<10 {
+					err = fmt.Errorf("missing packaged image")
+				} else {
+					text = string(asset)
+				}
+			} else if r.Op == "luauUI" && slices.Contains(grants, "ui.add") && (r.Path == "render" || r.Path == "click") {
+				text, err = worker.call(ctx, r)
+			} else if r.Op == "service" && slices.Contains(grants, "service") {
+				text, err = worker.call(ctx, r)
+			} else {
+				text, err = r.run(ctx, cwd, dir, grants)
+			}
 			var bitmap image.Image
 			if picture && err == nil {
 				var cfg image.Config
@@ -483,6 +483,10 @@ func (r request) run(ctx context.Context, cwd, dir string, grants []string) (str
 		return "", err
 	}
 	switch r.Op {
+	case "db":
+		if slices.Contains(grants, "db") {
+			return r.database(ctx, dir)
+		}
 	case "read", "stat":
 		if !slices.Contains(grants, "files.read") {
 			break

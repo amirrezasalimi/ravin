@@ -167,7 +167,7 @@ func (a *app) switchAccount(q *quotaState, spec acp.Provider, accountID string) 
 	conn, h := a.connection, a.h
 	a.cancelLatest()
 	a.taskThen(func() error {
-		if err := spec.ActivateAccount(a.ctx, q.dir, accountID); err != nil {
+		if err := spec.ActivateAccount(a.ctx, q.dir, accountID, q.model); err != nil {
 			return fmt.Errorf("account update failed: %w", err)
 		}
 		// ACP caches the model catalog per directory. Credential changes
@@ -175,6 +175,8 @@ func (a *app) switchAccount(q *quotaState, spec acp.Provider, accountID string) 
 		h.Close()
 		return nil
 	}, func() {
+		// Never reuse the closed transport, even for adapters without Disconnected.
+		conn.h = nil
 		conn.models = make(map[string][]acp.Choice)
 		conn.settings, conn.commands = nil, nil
 		conn.compactModel = nil
@@ -185,6 +187,10 @@ func (a *app) switchAccount(q *quotaState, spec acp.Provider, accountID string) 
 			}
 			// Resume from the provider's session selection, not cached IDs.
 			t.choice = selection{}
+			if t.problem == t.promptProblem {
+				t.problem = ""
+			}
+			t.promptProblem = ""
 			if conn.caps.Resume && spec.History != nil && !t.cold {
 				// Preserve local failed prompts, queue and drafts across rebind.
 				if t.pages == nil {
@@ -196,6 +202,7 @@ func (a *app) switchAccount(q *quotaState, spec acp.Provider, accountID string) 
 			}
 		}
 		a.quota, a.picker = nil, ""
+		a.notice, a.noticeUntil = "Account switched. Reconnecting…", time.Now().Add(3*time.Second)
 		a.connect(conn.key)
 	})
 }

@@ -441,6 +441,7 @@ func (a *app) changeSessions(op string, ids []string, value string) {
 				a.archived = change(a.archived)
 				a.sessions = append([]acp.Session{r}, change(a.sessions)...)
 			case "archive", "delete":
+				a.unlisted = slices.DeleteFunc(a.unlisted, func(id string) bool { return id == key })
 				a.sessions = change(a.sessions)
 				a.archived = change(a.archived)
 				a.placeSessions([]string{key}, "", false)

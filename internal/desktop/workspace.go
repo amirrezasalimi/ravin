@@ -43,6 +43,7 @@ type chatTab struct {
 	access                       accessState
 	asking                       bool
 	problem                      string
+	promptProblem                string
 }
 type workspace struct {
 	grantDrafts                                map[string][]string
@@ -64,6 +65,7 @@ type workspace struct {
 	effort                                     float64
 	dragEffort                                 bool
 	launchDir, projectQuery                    string
+	scopeRequest                               uint64
 	sourceOpen, providerOpen, projectOpen      bool
 	opts                                       preferences
 	more, workOpen                             bool

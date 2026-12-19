@@ -1,0 +1,8 @@
+{
+  "id": "plugin-counter",
+  "name": "Persistent counter",
+  "version": "1.0.0",
+  "entry": "init.luau",
+  "permissions": ["ui.add", "db", "tools"],
+  "tools": [{"name":"count", "description":"Read the current plugin counter", "input":{"type":"object", "properties":{}}}]
+}

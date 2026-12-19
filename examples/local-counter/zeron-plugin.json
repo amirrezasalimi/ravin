@@ -1,0 +1,8 @@
+{
+  "id": "local-counter",
+  "name": "Local counter",
+  "version": "1.0.0",
+  "entry": "init.luau",
+  "service": "service.luau",
+  "permissions": ["ui.add", "service"]
+}

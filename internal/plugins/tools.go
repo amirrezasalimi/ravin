@@ -7,6 +7,7 @@ import (
 )
 
 type Tool struct {
+	Schema                   map[string]any
 	Owner, Name, Description string
 	Input                    []struct{ Name, Kind string }
 }
@@ -23,6 +24,26 @@ func (s *Runtime) loadTools() error {
 	for _, tool := range catalog {
 		for _, p := range s.Packages {
 			if p.ID == tool.Owner && p.Enabled && p.Blocked == "" && slices.Contains(p.Granted, "tools") {
+				if len(p.Zeron) > 0 {
+					var m struct {
+						Tools []struct {
+							Name  string
+							Input map[string]any
+						}
+					}
+					if err := json.Unmarshal(p.Zeron, &m); err != nil {
+						return err
+					}
+					for _, spec := range m.Tools {
+						if tool.Name == p.ID+"__"+spec.Name {
+							tool.Schema = spec.Input
+						}
+					}
+					if tool.Schema == nil {
+						return fmt.Errorf("missing schema for %s", tool.Name)
+					}
+					tool.Schema["additionalProperties"] = false
+				}
 				s.Tools = append(s.Tools, tool)
 			}
 		}

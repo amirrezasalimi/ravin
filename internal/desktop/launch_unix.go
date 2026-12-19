@@ -8,9 +8,22 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 )
 
-func shellParent() bool { return false }
+func shellParent() bool {
+	// A redirected invocation can still have a controlling terminal.
+	tty, err := os.Open("/dev/tty")
+	if err != nil {
+		return false
+	}
+	tty.Close()
+	return true
+}
+
+func detachedProcess() *syscall.SysProcAttr {
+	return &syscall.SysProcAttr{Setsid: true}
+}
 
 func registerCommand(home, exe string) error {
 	bin := filepath.Join(home, ".local", "bin")

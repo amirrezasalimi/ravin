@@ -17,6 +17,7 @@ import (
 type activeTurn struct {
 	key                    int
 	id                     string
+	newDir                 string
 	steered                map[string]bool
 	done, stopped, pending bool
 	err                    error
@@ -82,6 +83,7 @@ func (a *app) finishTurn() {
 			a.messages[i].FailedPrompt = true
 		}
 		a.problem = t.err.Error()
+		a.tabs[a.current].promptProblem = a.problem
 		a.queueDo("failed")
 	default:
 		a.queueDo("finish")

@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -66,6 +67,8 @@ type Extensions struct {
 }
 
 type Runtime struct {
+	uiWorkers        map[string]*service
+	services         map[string]*service
 	extensionsLoaded bool
 	IconsReady       bool
 	Packages         []Package
@@ -89,6 +92,12 @@ type Runtime struct {
 
 func (s *Runtime) Close() {
 	if s != nil && s.vm != 0 {
+		for _, w := range s.uiWorkers {
+			w.cancel()
+		}
+		for _, w := range s.services {
+			w.cancel()
+		}
 		if s.cancel != nil {
 			s.cancel()
 		}
@@ -110,8 +119,10 @@ func checkPackageSyntax(code string) error {
 		return fmt.Errorf("cannot allocate LuaJIT state")
 	}
 	defer lua.close(vm)
-	src := "ravin.loadPackage(function()\n" + code + "\nend)"
-	if lua.loadBuffer(vm, src, uintptr(len(src)), "@main.lua") != 0 {
+	if strings.HasPrefix(code, "\x1b") {
+		return fmt.Errorf("expected Lua source, not bytecode")
+	}
+	if lua.loadBuffer(vm, code, uintptr(len(code)), "@main.lua") != 0 {
 		var n uintptr
 		ptr := lua.toString(vm, -1, &n)
 		return fmt.Errorf("Lua: %s", unsafe.Slice(ptr, n))
@@ -210,14 +221,52 @@ func load(files []source, worker bool) (s *Runtime, err error) {
 			if !f.pkg.Enabled || f.pkg.Blocked != "" {
 				continue
 			}
+			if f.pkg.IsolatedUI {
+				if !slices.Contains(f.pkg.Granted, "ui.add") {
+					continue
+				}
+				if s.uiWorkers == nil {
+					s.uiWorkers = map[string]*service{}
+				}
+				w, e := startWorker(f.pkg.ID, f.body, true, false)
+				if e != nil {
+					err = fmt.Errorf("%s: %w", f.pkg.ID, e)
+					return
+				}
+				s.uiWorkers[f.pkg.ID] = w
+			}
+			if f.pkg.Service != "" && slices.Contains(f.pkg.Granted, "service") {
+				if s.services == nil {
+					s.services = map[string]*service{}
+				}
+				w, e := startService(*f.pkg, false)
+				if e != nil {
+					err = fmt.Errorf("%s: %w", f.pkg.ID, e)
+					return
+				}
+				s.services[f.pkg.ID] = w
+			}
+			metadata := *f.pkg
+			metadata.Assets = nil // image bytes stay in Go, never in the UI VM
 			arg, _ := json.Marshal(struct {
 				*Package
 				Granted []string
-			}{f.pkg, f.pkg.Granted})
+				Values  map[string]any
+			}{&metadata, f.pkg.Granted, f.pkg.Values})
 			if _, err = s.Run(`ravin.packageContext(...)`, "package", string(arg)); err != nil {
 				return
 			}
-			f.body = "ravin.loadPackage(function()\n" + f.body + "\nend)"
+			if f.pkg.IsolatedUI {
+				if _, err = s.Run(`ravin.loadIsolatedUI()`, "isolated UI", ""); err != nil {
+					return
+				}
+				continue
+			}
+			// Pass source as data, never interpolate it into a trusted wrapper.
+			if _, err = s.Run(`ravin.loadPackage(assert(loadstring(..., "@main.lua", "t")))`, "package source", f.body); err != nil {
+				return
+			}
+			continue
 		} else {
 			s.Loose = append(s.Loose, filepath.Base(f.name))
 		}

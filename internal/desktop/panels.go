@@ -104,7 +104,32 @@ func (a *app) snapshot(s *plugins.Runtime, width float32) ([]byte, error) {
 	u := a.contextUsage()
 	palette := a.activePalette()
 	tabs := make([]props, 0, len(a.tabs))
+	var records map[string]props
+	for _, pkg := range s.Packages {
+		if pkg.Enabled && pkg.Blocked == "" && slices.Contains(pkg.Granted, "sessions.read") {
+			records = make(map[string]props)
+			break
+		}
+	}
 	for i, t := range a.tabs {
+		if records != nil && t.kind == "" && t.id != "" {
+			pending, problem := t.permissions, t.problem
+			if i == a.current {
+				pending, problem = a.permissions, a.problem
+			}
+			status := "done"
+			switch {
+			case len(pending) > 0 && pending[0].Form != nil:
+				status = "input"
+			case len(pending) > 0:
+				status = "approval"
+			case a.activeTurns[t.id] != nil:
+				status = "working"
+			case problem != "" && problem == t.promptProblem:
+				status = "failed"
+			}
+			records[t.id] = props{"title": a.title(t.id), "status": status}
+		}
 		d := t.draft
 		if i == a.current {
 			d = a.draft
@@ -115,9 +140,19 @@ func (a *app) snapshot(s *plugins.Runtime, width float32) ([]byte, error) {
 	if terminalTheme == "" {
 		terminalTheme = "Auto"
 	}
+	var accounts []props
+	var meters []acp.Meter
+	if q := a.quota; q != nil && q.key == a.key && q.dir == a.cwd {
+		for _, account := range q.data.Accounts {
+			accounts = append(accounts, props{"active": account.Active, "readOnly": account.ReadOnly})
+		}
+		meters = q.data.Meters
+	}
 	return json.Marshal(props{
-		"colors": props{"ink": palette.Text, "muted": palette.Muted, "faint": palette.Faint, "canvas": palette.Background, "card": palette.Card, "window": palette.Shell, "frost": palette.Shell, "glass": palette.Raised, "danger": palette.Danger, "warning": palette.Warning, "accent": palette.Accent, "popover": palette.Card},
-		"panel":  a.panelContext(), "docks": props{"left": a.opts.LeftDock, "right": a.opts.Dock}, "chips": tabs[a.current]["chips"], "selection": tabs[a.current]["selection"],
+		"accounts": accounts, "meters": meters,
+		"sessionsByID": records,
+		"colors":       props{"ink": palette.Text, "muted": palette.Muted, "faint": palette.Faint, "canvas": palette.Background, "card": palette.Card, "window": palette.Shell, "frost": palette.Shell, "glass": palette.Raised, "danger": palette.Danger, "warning": palette.Warning, "accent": palette.Accent, "popover": palette.Card},
+		"panel":        a.panelContext(), "docks": props{"left": a.opts.LeftDock, "right": a.opts.Dock}, "chips": tabs[a.current]["chips"], "selection": tabs[a.current]["selection"],
 		"tabs": tabs, "tab": a.tabs[a.current].key, "height": a.windowHeight, "focused": a.focused, "reducedMotion": a.reducedMotion, "dock": a.opts.Dock,
 		"cwd": a.cwd, "provider": a.key, "agent": a.name, "session": a.sid, "draft": a.draft,
 		"busy": a.busy, "asking": a.asking, "connected": a.h != nil, "section": a.section,

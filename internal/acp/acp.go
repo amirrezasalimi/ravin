@@ -354,6 +354,7 @@ type packet struct {
 			configuration
 			AvailableCommands []Command
 			SessionUpdate     string
+			UpdatedAt         string
 			toolUpdate
 		}
 	}
@@ -427,6 +428,10 @@ func (a *acp) readLoop() {
 			}
 			u := m.Params.Update
 			switch u.SessionUpdate {
+			case "session_info_update":
+				id := m.Params.SessionID
+				a.emit(Event{SessionID: id, SessionInfo: &Session{SessionID: id, Title: u.Title, UpdatedAt: u.UpdatedAt}})
+				continue
 			case "usage_update":
 				a.emit(Event{SessionID: m.Params.SessionID, Usage: &Usage{Used: u.Used, Size: u.Size, Reported: true}})
 				continue

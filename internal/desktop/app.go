@@ -89,6 +89,8 @@ type connection struct {
 	commands                          map[string][]acp.Command
 	models                            map[string][]acp.Choice
 	index                             map[string]acp.Session
+	unlisted                          []string
+	lastList                          time.Time
 	projects                          []string
 	tabs                              []chatTab
 	current, serial, cursor           int
@@ -172,6 +174,10 @@ func (a *app) reload(s *plugins.Runtime, err error) {
 }
 
 func (a *app) receive(e acp.Event) {
+	if info := e.SessionInfo; info != nil {
+		a.updateSessionInfo(*info)
+		return
+	}
 	if e.Usage != nil {
 		if i := a.findTab(e.SessionID); i >= 0 {
 			a.tabs[i].usage = *e.Usage
@@ -203,6 +209,10 @@ func (a *app) receive(e acp.Event) {
 	var background *chatTab
 	if e.SessionID == "" {
 		e.SessionID = a.sid
+	}
+	if turn := a.activeTurns[e.SessionID]; turn != nil && turn.newDir != "" && (e.Role == "Agent" || e.Role == "Thought" || e.Tool != nil) {
+		a.showNewSession(turn.id, turn.newDir)
+		turn.newDir = ""
 	}
 	if turn := a.activeTurns[e.SessionID]; turn != nil && e.Role == "You" && turn.steered[e.MessageID] {
 		return
@@ -304,9 +314,10 @@ func (a *app) list() error {
 	if !a.caps.List {
 		return nil
 	}
+	started := time.Now()
 	rows, err := a.h.List(a.scope)
 	if err == nil {
-		a.update(func() { a.installList(rows) })
+		a.update(func() { a.installList(rows, started) })
 	}
 	return err
 }
@@ -442,6 +453,9 @@ func (a *app) sendPrompt(text string, files ...acp.Attachment) {
 	usageRevision := a.tabs[a.current].usageRevision
 	a.history = false
 	turn := &activeTurn{key: a.tabs[a.current].key, id: id}
+	if a.caps.List && a.index[id].SessionID == "" {
+		turn.newDir = a.cwd
+	}
 	if a.activeTurns == nil {
 		a.activeTurns = make(map[string]*activeTurn)
 	}
@@ -469,8 +483,8 @@ func (a *app) sendPrompt(text string, files ...acp.Attachment) {
 			if err != nil && err != context.Canceled {
 				a.hook("error", err.Error())
 			} else if err == nil {
-				if canList && (scope == "" || scope == dir) {
-					a.showNewSession(id, dir)
+				if turn.newDir != "" {
+					a.showNewSession(id, turn.newDir)
 				}
 				a.invalidateChanges(dir)
 				a.hook("done", "")
@@ -487,6 +501,7 @@ func (a *app) sendPrompt(text string, files ...acp.Attachment) {
 		})
 		var rows []acp.Session
 		var listErr error
+		listStarted := time.Now()
 		if err == nil && canList {
 			rows, listErr = h.List(scope)
 		}
@@ -494,10 +509,7 @@ func (a *app) sendPrompt(text string, files ...acp.Attachment) {
 			if listErr != nil {
 				a.problem = listErr.Error()
 			} else if err == nil && canList && a.scope == scope {
-				a.installList(rows)
-				if scope == "" || scope == dir {
-					a.showNewSession(id, dir)
-				}
+				a.installList(rows, listStarted)
 			}
 			turn.done, turn.err = true, err
 			a.finishTurn()
