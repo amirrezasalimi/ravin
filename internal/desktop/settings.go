@@ -33,6 +33,7 @@ type preferences struct {
 	Opacity                               float64
 	SideWidth, FileWidth                  float32
 	HideSidebar, ShowFiles                bool
+	GroupProjects                         bool
 	Compact, Escape, CmdEnter, Sky, Voice bool
 	Theme, LightTheme                     string
 	Light, Frosted                        bool
@@ -49,7 +50,7 @@ type savedPreferences struct {
 func (a *app) setup(dir string) {
 	a.configDir = dir
 	a.section = "General"
-	a.opts = preferences{Queue: "Queue", Voice: true, Theme: "Zeron", LightTheme: "Zeron", Opacity: 46}
+	a.opts = preferences{GroupProjects: true, Queue: "Queue", Voice: true, Theme: "Zeron", LightTheme: "Zeron", Opacity: 46}
 	var err error
 	a.custom, err = theme.Load(filepath.Join(dir, "themes"))
 	if err != nil {

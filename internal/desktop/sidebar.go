@@ -101,12 +101,17 @@ func (a *app) sidebar(c *ui.Context) {
 	})
 }
 
-type sessionItem struct{ id, label string }
+type sessionItem struct{ id, label, project string }
 
 func (a *app) sessionItems(query string) []sessionItem {
 	now := time.Now().Unix()
-	if a.sidebarRows != nil && query == a.sidebarQuery && (a.sidebarWake == 0 || now < a.sidebarWake) {
+	grouped := a.opts.GroupProjects && a.scope == "" && !a.archiveOpen
+	if a.sidebarRows != nil && grouped == a.sidebarGrouped && query == a.sidebarQuery && (a.sidebarWake == 0 || now < a.sidebarWake) {
 		return a.sidebarRows
+	}
+	a.sidebarGrouped = grouped
+	if !grouped {
+		a.sidebarProject = ""
 	}
 	// Only scan sleepers when the index changes or the next alarm fires.
 	a.sidebarWake = 0
@@ -133,7 +138,7 @@ func (a *app) sessionItems(query string) []sessionItem {
 		}
 	}
 	// The common ungrouped view needs only one compact index in ACP order.
-	if query == "" && len(rows) > 0 && (a.archiveOpen || len(a.sleep)+len(a.pinned)+len(a.sections) == 0) {
+	if !grouped && query == "" && len(rows) > 0 && (a.archiveOpen || len(a.sleep)+len(a.pinned)+len(a.sections) == 0) {
 		title := "Activity"
 		if a.archiveOpen {
 			title = "Archived"
@@ -156,6 +161,21 @@ func (a *app) sessionItems(query string) []sessionItem {
 		}
 		group := "Activity"
 		switch {
+		case grouped:
+			// ACP lists newest first. Keep that order for projects and chats.
+			group = r.Cwd
+			if group == "" {
+				group = a.launchDir
+				if group == "" {
+					group = a.cwd
+				}
+			}
+			if a.sidebarProject != "" && group != a.sidebarProject || a.sidebarProject == "" && len(groups[group]) == 5 {
+				continue
+			}
+			if len(groups[group]) == 0 {
+				sections = append(sections, group)
+			}
 		case a.archiveOpen:
 			group = "Archived"
 		case a.sleep[id] > now:
@@ -171,31 +191,46 @@ func (a *app) sessionItems(query string) []sessionItem {
 		groups[group] = append(groups[group], id)
 		count++
 	}
-	slices.Sort(sections)
-	order := append([]string{"Pinned"}, sections...)
-	order = append(order, "Activity", "Sleeping")
-	if a.archiveOpen {
+	var order []string
+	switch {
+	case grouped:
+		order = sections
+	case a.archiveOpen:
 		order = []string{"Archived"}
+	default:
+		slices.Sort(sections)
+		order = append([]string{"Pinned"}, sections...)
+		order = append(order, "Activity", "Sleeping")
 	}
 	items := make([]sessionItem, 0, count+len(order)+1)
+	if grouped {
+		if a.sidebarProject != "" && len(order) == 0 {
+			order = []string{a.sidebarProject}
+		}
+		items = append(items, sessionItem{label: "Projects"})
+	}
 	for _, title := range order {
 		if len(groups[title]) == 0 && title != "Activity" && title != "Archived" {
 			continue
 		}
-		items = append(items, sessionItem{label: title})
+		header := sessionItem{label: title}
+		if grouped {
+			header.project, header.label = title, filepath.Base(title)
+		}
+		items = append(items, header)
 		for _, id := range groups[title] {
-			items = append(items, sessionItem{id: id})
+			items = append(items, sessionItem{id: id, project: header.project})
 		}
-		if len(groups[title]) == 0 && len(groups) == 0 {
-			msg := "No chats yet"
-			if a.archiveOpen {
-				msg = "No archived chats"
-			}
-			if query != "" {
-				msg = "No matches"
-			}
-			items = append(items, sessionItem{label: msg})
+	}
+	if len(groups) == 0 {
+		msg := "No chats yet"
+		if a.archiveOpen {
+			msg = "No archived chats"
 		}
+		if query != "" {
+			msg = "No matches"
+		}
+		items = append(items, sessionItem{label: msg})
 	}
 	a.sidebarQuery, a.sidebarRows = query, items
 	return items
@@ -230,11 +265,24 @@ func (a *app) sessionList(c *ui.Context, side ui.Element) {
 	}
 	manage := acp.Providers[a.key].Manage != nil
 	custom := slices.Contains(a.lua.Custom, "sessionRow")
-	key := fmt.Sprintf("sessions:%s:%s:%s:%t", a.key, a.scope, query, a.archiveOpen)
+	grouped := a.sidebarGrouped
+	key := fmt.Sprintf("sessions:%s:%s:%s:%t:%t", a.key, a.scope, query, a.archiveOpen, grouped)
+	project := a.sidebarProject
+	focus := func(dir string) {
+		a.sidebarProject, a.sidebarRows = dir, nil
+		a.marked, a.anchor = nil, ""
+	}
+	hover := ui.Local(side, "hover-project", func() string { return "" })
+	var hovered string
 	list := ui.Local(side, "sessions", func() ui.ListState { return ui.ListState{} })
+	detail := ui.Local(side, "project-sessions", func() ui.ListState { return ui.ListState{} })
 	lastKey := ui.Local(side, "sessions-key", func() string { return "" })
 	if *lastKey != key {
 		*lastKey, *list = key, ui.ListState{KeepOffset: true}
+		*detail = ui.ListState{KeepOffset: true}
+	}
+	if project != "" {
+		list = detail
 	}
 	if id := a.sidebarReveal; id != "" {
 		a.sidebarReveal = ""
@@ -247,27 +295,89 @@ func (a *app) sessionList(c *ui.Context, side ui.Element) {
 			}
 		}
 	}
-	ui.List(c.Key(key), list, len(items)).ItemKey(func(i int) any {
+	viewKey := key
+	if grouped {
+		// Keep the viewport mounted while typing in search.
+		viewKey = "projects:" + a.key + ":" + project
+	}
+	view := ui.List(c.Key(viewKey), list, len(items))
+	if grouped {
+		// Animate the viewport rather than each recycled row during scrolling.
+		y := float32(-18)
+		if project != "" {
+			y = 18
+		}
+		view.Transition(ui.ElementTransition{Duration: 420 * time.Millisecond, ExitDuration: 170 * time.Millisecond, Colors: true, Enter: &ui.Motion{Y: y}, Exit: &ui.Motion{Y: y}})
+	}
+	view.ItemKey(func(i int) any {
 		if id := items[i].id; id != "" {
 			return id
 		}
 		return items[i]
 	}).Rows(func(rowInfo ui.ListRow) {
 		c, i := rowInfo.Context, rowInfo.Index
-		id := items[i].id
+		id, dir := items[i].id, items[i].project
+		if dir != "" && rowInfo.Hovered() {
+			hovered = dir
+		}
+		if id == "" && dir != "" {
+			ui.Row(c.Key("project")).Height(34).FillWidth().AlignItems(ui.Center).PaddingX(7).Gap(6).Children(func() {
+				a.badge(c, dir, 16)
+				title := ui.Row(c.Key("title")).Grow(1).MinWidth(0).Height(30).AlignItems(ui.Center).Cursor(ui.CursorPointer).Focusable().Label(items[i].label).Tooltip(dir)
+				title.Children(func() { ui.Text(c, items[i].label).Bold().FontSize(12).TextColor(ink).Grow(1).MinWidth(0).MaxLines(1) })
+				if title.Clicked() {
+					if project == "" {
+						*detail = ui.ListState{KeepOffset: true}
+						focus(dir)
+					} else {
+						focus("")
+					}
+				}
+				if *hover == dir && iconAction(c, "plus", "New chat in "+items[i].label, a.tabsLocked(), 22, 14) {
+					a.page, a.preferences = "", false
+					a.visitIn("", dir)
+				}
+			})
+			return
+		}
 		if id == "" {
 			label := strings.TrimPrefix(items[i].label, ":")
 			if label == "No chats yet" && a.busy {
 				label = "Loading sessions…"
 			}
 			ui.Row(c.Key("heading")).Height(27).FillWidth().AlignItems(ui.Center).PaddingX(7).Children(func() {
-				ui.Text(c, label).FontSize(11).Bold().TextColor(faint).Grow(1)
+				if i == 0 && project != "" {
+					back := ui.Row(c.Key("back")).Height(22).AlignItems(ui.Center).Radius(6).Cursor(ui.CursorPointer).Focusable().Label("Back to all projects")
+					if back.Hovered() {
+						back.Background(wash)
+					}
+					back.Children(func() {
+						glyph(c, "prev").Size(14, 14).MarginX(4).TextColor(muted)
+						ui.Text(c, "All projects").FontSize(11).Bold().TextColor(muted).MarginRight(5)
+					})
+					if back.Clicked() {
+						focus("")
+					}
+					ui.Row(c).Grow(1)
+				} else {
+					ui.Text(c, label).FontSize(11).Bold().TextColor(faint).Grow(1)
+				}
+				if i == 0 && a.scope == "" && !a.archiveOpen {
+					icon, tip := "folder-tree", "Group by project"
+					if grouped {
+						icon, tip = "list", "Show activity list"
+					}
+					if iconAction(c, icon, tip, false, 22, 14) {
+						a.opts.GroupProjects = !grouped
+						a.marked, a.anchor = nil, ""
+					}
+				}
 				if manage && i == 0 {
 					icon, tip := "archive-minimalistic", "Show archived sessions"
 					if a.archiveOpen {
 						icon, tip = "prev", "Back to activity"
 					}
-					if iconAction(c, icon, tip, a.busy, 22, 14) {
+					if iconAction(c, icon, tip, a.archiveLoading, 22, 14) {
 						a.toggleArchive()
 					}
 				}
@@ -318,7 +428,9 @@ func (a *app) sessionList(c *ui.Context, side ui.Element) {
 					return
 				}
 				draw := func() {
-					a.badge(c, r.Cwd, 16)
+					if !grouped {
+						a.badge(c, r.Cwd, 16)
+					}
 					color := muted
 					if active || a.marked[id] {
 						color = ink
@@ -360,4 +472,9 @@ func (a *app) sessionList(c *ui.Context, side ui.Element) {
 			}
 		})
 	}).Grow(1).MinHeight(0).FillWidth().MarginTop(15).MarginBottom(8)
+	// Headers are built before the session rows that can reveal their action.
+	if *hover != hovered {
+		*hover = hovered
+		c.Invalidate()
+	}
 }

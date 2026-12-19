@@ -80,6 +80,8 @@ type connection struct {
 	resuming                          *historyPages
 	sidebarRows                       []sessionItem
 	sidebarQuery                      string
+	sidebarGrouped                    bool
+	sidebarProject                    string
 	sidebarReveal                     string
 	sidebarWake                       int64
 	sidebarSearch                     []string

@@ -21,6 +21,7 @@ type sessionSidebar struct {
 	anchor, renaming, renameText string
 	renameFocus, renameCancel    bool
 	archiveOpen                  bool
+	archiveLoading               bool
 	archived                     []acp.Session
 	dialog, dialogText           string
 	targets                      []string
@@ -466,23 +467,32 @@ func (a *app) toggleArchive() {
 		return
 	}
 	dir, scope, manage := a.cwd, a.scope, acp.Providers[a.key].Manage
-	if manage == nil || a.busy {
+	if manage == nil || a.archiveLoading {
 		return
 	}
-	var rows []acp.Session
-	a.taskThen(func() error {
-		var err error
-		rows, err = manage(a.ctx, dir, "archived", "", scope)
-		return err
-	}, func() {
-		a.archived, a.archiveOpen, a.sidebarRows = rows, true, nil
-		if a.index == nil {
-			a.index = map[string]acp.Session{}
-		}
-		for _, r := range rows {
-			a.index[r.SessionID] = r
-		}
-	})
+	// Sidebar navigation must not change the selected turn's busy state or permissions.
+	conn, request := a.connection, a.scopeRequest
+	a.archiveLoading = true
+	go func() {
+		rows, err := manage(a.ctx, dir, "archived", "", scope)
+		a.update(func() {
+			conn.archiveLoading = false
+			if conn != a.connection || request != a.scopeRequest || scope != a.scope {
+				return
+			}
+			if err != nil {
+				a.notice, a.noticeUntil = err.Error(), time.Now().Add(5*time.Second)
+				return
+			}
+			a.archived, a.archiveOpen, a.sidebarRows, a.marked = rows, true, nil, nil
+			if a.index == nil {
+				a.index = map[string]acp.Session{}
+			}
+			for _, r := range rows {
+				a.index[r.SessionID] = r
+			}
+		})
+	}()
 }
 
 func (a *app) sessionCard(c *ui.Context, title, row ui.Element, r acp.Session) {

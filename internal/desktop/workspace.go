@@ -122,8 +122,6 @@ func (a *app) title(id string) string {
 }
 
 func (a *app) visit(id string) {
-	a.initWorkspace()
-	a.serial++
 	dir := a.cwd
 	if id == "" && a.scope != "" {
 		dir = a.scope
@@ -131,6 +129,12 @@ func (a *app) visit(id string) {
 	if r := a.index[id]; r.Cwd != "" {
 		dir = r.Cwd
 	}
+	a.visitIn(id, dir)
+}
+
+func (a *app) visitIn(id, dir string) {
+	a.initWorkspace()
+	a.serial++
 	tab := chatTab{key: a.serial, id: id, dir: dir}
 	a.takeDraft(&tab)
 	a.tabs = append(a.tabs, tab)

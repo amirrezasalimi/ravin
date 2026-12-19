@@ -20,6 +20,8 @@ Returning to a chat tab or refocusing Ravin checks OpenCode’s latest message p
 
 Work across project tabs, read streaming Markdown, inspect tool calls, and open a terminal beside your chat. Extend the interface with Lua plugins or expose tools over MCP. Your agent manages sessions and conversation history.
 
+**All projects** groups chats by default, showing each project's five most recent chats. Click a project name to see all its chats, then click it again to return. Hover over a group and click **+** to start a chat in that project. The icon beside Archive switches between grouped and Activity views.
+
 Open the right panel with **⇧⌘B**. Use **F** for the file viewer, **T** for Terminal, or pin a Lua command with **Add action**. Drag panel tabs across the chat to move them between splits. See the [panel plugin example](examples/panel-notes).
 
 Each **+ → Terminal** opens a separate shell in the chat’s project directory. Right-click a terminal tab to open another shell in either split. Moving or hiding a tab keeps its shell running. By default, closing a tab ends its shell and Ravin asks first if it detects a running command.
