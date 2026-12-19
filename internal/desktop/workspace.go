@@ -225,6 +225,19 @@ func (a *app) navigate(step int) {
 }
 
 func (a *app) closeTab(i int) {
+	if a.tabs[i].panels.busyTerminal() {
+		conn, key := a.connection, a.tabs[i].key
+		a.confirmTerminal("Close", func() {
+			if j := a.chatIndex(key); a.connection == conn && j >= 0 {
+				a.finishCloseTab(j)
+			}
+		})
+		return
+	}
+	a.finishCloseTab(i)
+}
+
+func (a *app) finishCloseTab(i int) {
 	if a.tabs[i].panels.dirty() {
 		a.notice, a.noticeUntil = "Save or discard file edits before closing this chat", time.Now().Add(4*time.Second)
 		return
@@ -260,16 +273,17 @@ func (a *app) closeAround(keep int, left, right bool) {
 			keys = append(keys, a.tabs[i].key)
 		}
 	}
-	if slices.Contains(keys, a.tabs[a.current].key) && !a.running(a.current) {
-		a.activate(keep)
-	}
-	for _, key := range keys {
-		a.closeChatTab(a.chatIndex(key))
-	}
-	a.reveal = true
+	keepKey := a.tabs[keep].key
+	a.closeChatKeys(keys, func() {
+		if j := a.chatIndex(keepKey); j >= 0 && slices.Contains(keys, a.tabs[a.current].key) && !a.running(a.current) {
+			a.activate(j)
+		}
+		a.reveal = true
+	})
 }
 
 func (a *app) removeTab(i int) {
+	a.tabs[i].panels.stopTerminals()
 	a.detachChat(i)
 	t := &a.tabs[i]
 	if t.id != "" && t.kind == "" {

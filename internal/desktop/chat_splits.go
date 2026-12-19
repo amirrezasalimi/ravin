@@ -342,11 +342,39 @@ func (a *app) moveChatTab(from, to int) {
 }
 
 func (a *app) closeChatTab(i int) {
+	a.closeChatKeys([]int{a.tabs[i].face()}, nil)
+}
+
+func (a *app) closeChatKeys(keys []int, before func()) {
+	conn := a.connection
+	close := func() {
+		if a.connection != conn || a.tabsLocked() {
+			return
+		}
+		if before != nil {
+			before()
+		}
+		for _, key := range keys {
+			if i := a.chatIndex(key); i >= 0 {
+				a.finishCloseChatTab(i)
+			}
+		}
+	}
+	for _, t := range a.tabs {
+		if (slices.Contains(keys, t.key) || slices.Contains(keys, t.face())) && t.panels.busyTerminal() {
+			a.confirmTerminal("Close", close)
+			return
+		}
+	}
+	close()
+}
+
+func (a *app) finishCloseChatTab(i int) {
 	if a.tabsLocked() {
 		return
 	}
 	if a.tabs[i].group == nil {
-		a.closeTab(i)
+		a.finishCloseTab(i)
 		return
 	}
 	face := a.tabs[i].face()
@@ -368,7 +396,7 @@ func (a *app) closeChatTab(i int) {
 			a.removeTab(a.chatIndex(key))
 		}
 	}
-	a.closeTab(a.chatIndex(face))
+	a.finishCloseTab(a.chatIndex(face))
 }
 
 func (a *app) tabBadge(c *ui.Context, t chatTab) {

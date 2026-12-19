@@ -624,7 +624,6 @@ func (a *app) applyAction(result string) error {
 				return fmt.Errorf("invalid terminal theme")
 			}
 			a.opts.TerminalTheme = name
-			a.focusTerminal = true
 			return nil
 		}
 		if option.Name == "queue" {

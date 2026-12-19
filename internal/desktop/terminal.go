@@ -3,6 +3,9 @@ package desktop
 import (
 	"fmt"
 	"image/color"
+	"net/url"
+	"regexp"
+	"slices"
 	"strings"
 
 	"charm.land/cvt"
@@ -18,6 +21,7 @@ const lineHeight = 18
 const terminalFont = 12
 
 type terminalView struct {
+	screen                   ui.Handle
 	session                  *terminal.Session
 	frame                    terminal.Frame
 	size                     terminal.Size
@@ -25,6 +29,7 @@ type terminalView struct {
 	focus, copy, paste, drag bool
 	anchor, caret            int
 	wheel                    float32
+	pressedLink              string
 }
 
 type terminalColors struct {
@@ -85,25 +90,165 @@ func (p terminalColors) resolve(c color.Color, fallback ui.Color) ui.Color {
 	return ui.RGB(uint8(r>>8), uint8(g>>8), uint8(b>>8))
 }
 
-func (a *app) startTerminal(dir string, size terminal.Size) *terminalView {
-	t := &terminalView{size: size, focus: true}
-	if a.terminals == nil {
-		a.terminals = map[string]*terminalView{}
+func (p *panelTab) displayTitle() string {
+	if p.target.Name != "" {
+		if p.terminal != nil && p.terminal.exit != "" {
+			return p.target.Name + " · Disconnected"
+		}
+		return p.target.Name
 	}
-	a.terminals[dir] = t
-	t.session = terminal.Start(a.ctx, dir, size, func(frame terminal.Frame) {
+	if t := p.terminal; t != nil {
+		if t.exit != "" {
+			return p.Title + " · Exited"
+		}
+		if t.frame.Title != "" {
+			return t.frame.Title
+		}
+	}
+	return p.Title
+}
+
+func (s *panelSet) nextTerminalTitle(base string) string {
+	used := map[string]bool{}
+	for _, stack := range []*panelStack{&s.left, &s.right} {
+		for _, p := range stack.tabs {
+			if p.Kind == "dock" && p.Key == terminalDock {
+				used[p.Title] = true
+			}
+		}
+	}
+	name := base
+	for n := 2; used[name]; n++ {
+		name = fmt.Sprintf("%s %d", base, n)
+	}
+	return name
+}
+
+func (p *panelTab) busyTerminal() bool {
+	return p.terminal != nil && p.terminal.exit == "" && p.terminal.session.Busy()
+}
+
+func (s *panelSet) busyTerminal() bool {
+	return s != nil && (slices.ContainsFunc(s.left.tabs, (*panelTab).busyTerminal) ||
+		slices.ContainsFunc(s.right.tabs, (*panelTab).busyTerminal))
+}
+
+func (a *app) hasBusyTerminals() bool {
+	busy := func(t chatTab) bool { return t.panels.busyTerminal() }
+	if slices.ContainsFunc(a.tabs, busy) {
+		return true
+	}
+	for _, conn := range a.connections {
+		if conn != a.connection && slices.ContainsFunc(conn.tabs, busy) {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *panelTab) stopTerminal() {
+	if t := p.terminal; t != nil {
+		p.terminal = nil
+		if t.session.Stop != nil {
+			t.session.Stop()
+		}
+	}
+}
+
+func (s *panelSet) stopTerminals() {
+	if s != nil {
+		for _, stack := range []*panelStack{&s.left, &s.right} {
+			for _, p := range stack.tabs {
+				p.stopTerminal()
+			}
+		}
+	}
+}
+
+func (a *app) closePanels(side string, tabs []*panelTab, keep *panelTab) {
+	set := a.panelSet()
+	close := func() {
+		if a.panelSet() != set {
+			return
+		}
+		stack := set.side(side)
+		for _, p := range tabs {
+			if slices.Contains(stack.tabs, p) && !p.dirty() {
+				p.stopTerminal()
+				stack.remove(p)
+			}
+		}
+		if keep != nil && slices.Contains(stack.tabs, keep) {
+			stack.active = keep
+		}
+		a.panelChanged(side)
+	}
+	if slices.ContainsFunc(tabs, (*panelTab).busyTerminal) {
+		a.confirmTerminal("Close", close)
+		return
+	}
+	close()
+}
+
+func (a *app) confirmTerminal(action string, run func()) {
+	if a.dialog == "" {
+		a.dialog, a.terminalConfirm = action, run
+	}
+}
+
+func (a *app) terminalDialog(c *ui.Context) {
+	open := true
+	ui.Modal(c.Key("terminal-confirm"), &open, func() {
+		ui.Column(c).Width(360).Padding(18).Gap(14).Background(popoverBG).Border(1, edge).Radius(14).Children(func() {
+			ui.Text(c, a.dialog+" busy terminal?").FontSize(16).Bold().TextColor(ink)
+			ui.Text(c, "A command may still be running. Continuing will end the shell and may interrupt its work.").FillWidth().TextColor(muted)
+			ui.Row(c).FillWidth().Justify(ui.End).Gap(8).Children(func() {
+				if chip(c.Key("cancel"), "Cancel").Clicked() {
+					open = false
+				}
+				if chip(c.Key("confirm"), a.dialog).TextColor(danger).Clicked() {
+					open = false
+					run := a.terminalConfirm
+					a.dialog, a.terminalConfirm = "", nil
+					run()
+				}
+			})
+		})
+	})
+	if !open {
+		a.dialog, a.terminalConfirm = "", nil
+	}
+}
+
+func (a *app) startTerminalCommand(tab *panelTab, command string) {
+	t := a.startTerminal(tab, a.cwd, terminal.Size{Cols: 52, Rows: 30})
+	t.send(terminal.Input{Text: command + "\r"})
+}
+
+func (a *app) startTerminal(tab *panelTab, dir string, size terminal.Size) *terminalView {
+	t := &terminalView{size: size, focus: true}
+	tab.terminal = t
+	t.session = terminal.Start(a.ctx, dir, size, a.opts.TerminalProfile, tab.target, func(frame terminal.Frame) {
+		markTerminalLinks(frame.Cells)
 		a.update(func() {
-			if a.terminals[dir] != t {
+			if tab.terminal != t {
 				return
 			}
 			if frame.Size != t.frame.Size || frame.Offset != t.frame.Offset {
 				t.anchor, t.caret = 0, 0
+				t.pressedLink = ""
 			}
 			t.frame = frame
 		})
 	}, func(err error) {
 		a.update(func() {
+			if tab.terminal != t {
+				return
+			}
 			t.exit = "Exited"
+			if tab.target.Name != "" {
+				t.exit = "Disconnected · " + tab.target.Label()
+			}
 			if err != nil {
 				t.exit = err.Error()
 			}
@@ -112,18 +257,18 @@ func (a *app) startTerminal(dir string, size terminal.Size) *terminalView {
 	return t
 }
 
-func (a *app) terminalView(c *ui.Context, theme string) {
+func (a *app) terminalView(c *ui.Context, tab *panelTab, theme string) {
 	dir := a.cwd
-	t := a.terminals[dir]
+	t := tab.terminal
 	if t == nil {
 		if a.update == nil {
 			return
 		}
-		t = a.startTerminal(dir, terminal.Size{Cols: 52, Rows: 30})
+		t = a.startTerminal(tab, dir, terminal.Size{Cols: 52, Rows: 30})
 	}
 	colors := a.terminalColors(theme)
-	ui.Column(c.Key("shell:"+dir)).FillWidth().Grow(1).MinHeight(0).Radius(10).Background(colors.bg).Border(1, edge).Padding(7).Gap(6).Clip().Children(func() {
-		screen := ui.Box(c.Key("screen")).FillWidth().Grow(1).MinHeight(0).Clip().Focusable().FocusRing(false).Label("Terminal input").Cursor(ui.CursorText)
+	ui.Column(c.Key(tab.ID)).FillWidth().Grow(1).MinHeight(0).Radius(10).Background(colors.bg).Border(1, edge).Padding(7).Gap(6).Clip().Children(func() {
+		screen := ui.Box(c.Key("screen")).Bind(&t.screen).FillWidth().Grow(1).MinHeight(0).Clip().Focusable().FocusRing(false).Label("Terminal input").Cursor(ui.CursorText)
 		cw, _ := c.MeasureText(0, ui.Span{Text: "M", Font: "Menlo", Size: terminalFont})
 		cw = max(1, cw)
 		r := screen.LayoutBounds()
@@ -133,16 +278,20 @@ func (a *app) terminalView(c *ui.Context, theme string) {
 				t.size = size
 			}
 		}
-		if t.focus || a.focusTerminal {
+		if t.focus {
 			screen.Focus()
 			t.focus = false
-			a.focusTerminal = false
 		}
 		focused := screen.Focused()
-		a.terminalFocused = focused
 		frame := t.frame
 		screen.TextCaret(ui.Rect{X: float32(frame.X) * cw, Y: float32(frame.Y) * lineHeight, W: cw, H: lineHeight})
-		screen.HandleInput(func(e ui.InputEvent) bool { return t.input(e, cw) })
+		if x, y, over := screen.PointerPosition(); over && !t.drag {
+			if link := t.linkAt(x, y, cw); link != "" {
+				screen.Cursor(ui.CursorPointer).Tooltip(link)
+			}
+		}
+		open := c.Services().OpenURL
+		screen.HandleInput(func(e ui.InputEvent) bool { return t.input(e, cw, open) })
 		screen.Draw(func(p *ui.Painter, r ui.Rect) { t.paint(p, r, colors, cw, focused) })
 		ui.Row(c.Key("status")).FillWidth().AlignItems(ui.Center).Gap(4).Children(func() {
 			dot := colors.ansi[2]
@@ -163,9 +312,25 @@ func (a *app) terminalView(c *ui.Context, theme string) {
 				t.send(terminal.Input{Clear: true})
 				t.focus = true
 			}
-			if iconAction(c, "restart", "Restart shell in "+dir, false, 22, 14) {
-				t.session.Stop()
-				a.startTerminal(dir, t.size)
+			restartLabel := "Restart shell in " + dir
+			if tab.target.Name != "" {
+				restartLabel = "Reconnect to " + tab.target.Label()
+				if iconAction(c, "link", "Copy attach command", false, 22, 14) {
+					c.WriteClipboard(tab.target.AttachCommand())
+				}
+			}
+			if iconAction(c, "restart", restartLabel, false, 22, 14) {
+				restart := func() {
+					if tab.terminal == t {
+						tab.stopTerminal()
+						a.startTerminal(tab, dir, t.size)
+					}
+				}
+				if tab.busyTerminal() {
+					a.confirmTerminal("Restart", restart)
+				} else {
+					restart()
+				}
 				c.After(0)
 			}
 		})
@@ -214,12 +379,80 @@ var terminalKeys = map[ui.Key]rune{
 	ui.KeyHome: cvt.KeyHome, ui.KeyEnd: cvt.KeyEnd, ui.KeyPageUp: cvt.KeyPgUp, ui.KeyPageDown: cvt.KeyPgDown, ui.KeyDelete: cvt.KeyDelete,
 }
 
-func (t *terminalView) input(e ui.InputEvent, cw float32) bool {
+var terminalURL = regexp.MustCompile("(?i)\\bhttps?://[^\\s<>\"'`]+")
+
+// Annotate the snapshot before publishing it. Preserve explicit OSC 8 links
+// and map byte offsets back to grid cells, including wide characters.
+func markTerminalLinks(cells []uv.Cell) {
+	var text strings.Builder
+	text.Grow(len(cells))
+	offsets := make([]int, 0, len(cells))
+	for i := range cells {
+		cell := &cells[i]
+		if cell.Width == 0 && i > 0 && cells[i-1].Width == 2 {
+			cell.Link.URL = cells[i-1].Link.URL
+			continue
+		}
+		s := cell.Content
+		if cell.Style.Attrs&uv.AttrConceal != 0 {
+			cell.Link.URL, s = "", " "
+		} else if cell.Link.URL != "" {
+			if !ui.SafeToOpen(cell.Link.URL) {
+				cell.Link.URL = ""
+			}
+			s = " "
+		} else if s == "" {
+			s = " "
+		}
+		text.WriteString(s)
+		for range len(s) {
+			offsets = append(offsets, i)
+		}
+	}
+	line := text.String()
+	for _, match := range terminalURL.FindAllStringIndex(line, -1) {
+		raw := trimTerminalURL(line[match[0]:match[1]])
+		u, err := url.Parse(raw)
+		if err != nil || u.Hostname() == "" || !ui.SafeToOpen(raw) {
+			continue
+		}
+		for i, end := offsets[match[0]], offsets[match[0]+len(raw)-1]; i <= end; i++ {
+			cells[i].Link.URL = raw
+		}
+	}
+}
+
+func trimTerminalURL(raw string) string {
+	// Keep balanced delimiters in paths and IPv6 addresses.
+	extra := map[rune]int{
+		')': strings.Count(raw, ")") - strings.Count(raw, "("),
+		']': strings.Count(raw, "]") - strings.Count(raw, "["),
+		'}': strings.Count(raw, "}") - strings.Count(raw, "{"),
+	}
+	return strings.TrimRightFunc(raw, func(r rune) bool {
+		if extra[r] > 0 {
+			extra[r]--
+			return true
+		}
+		return strings.ContainsRune(".,;:!?", r)
+	})
+}
+
+func (t *terminalView) linkAt(x, y, cw float32) string {
+	col, row := int(x/cw), int(y/lineHeight)
+	if x < 0 || y < 0 || col >= t.frame.Cols || row >= t.frame.Rows {
+		return ""
+	}
+	return t.frame.Cells[row*t.frame.Cols+col].Link.URL
+}
+
+func (t *terminalView) input(e ui.InputEvent, cw float32, open func(string)) bool {
 	f := t.frame
 	switch e.Kind {
 	case ui.InputPointerDown, ui.InputPointerMove, ui.InputPointerUp:
 		if e.Kind == ui.InputPointerDown && e.Button == 0 {
 			t.focus, t.drag = true, true
+			t.pressedLink = t.linkAt(e.X, e.Y, cw)
 		}
 		if !t.drag {
 			return false
@@ -229,9 +462,16 @@ func (t *terminalView) input(e ui.InputEvent, cw float32) bool {
 		t.caret = y*f.Cols + x
 		if e.Kind == ui.InputPointerDown {
 			t.anchor = t.caret
+		} else if t.anchor != t.caret {
+			t.pressedLink = ""
 		}
 		if e.Kind == ui.InputPointerUp {
 			t.drag = false
+			link := t.pressedLink
+			t.pressedLink = ""
+			if link != "" && e.Button == 0 && link == t.linkAt(e.X, e.Y, cw) {
+				open(link)
+			}
 		}
 		return true
 	case ui.InputScroll:
@@ -334,7 +574,7 @@ func (t *terminalView) paint(p *ui.Painter, r ui.Rect, pal terminalColors, cw fl
 		if st.Attrs&uv.AttrFaint != 0 {
 			fg = fg.Mix(bg, .4)
 		}
-		span := ui.Span{Text: cell.Content, Size: terminalFont, Font: "Menlo", Color: fg, Underline: st.Underline != 0, Italic: st.Attrs&uv.AttrItalic != 0, Strikethrough: st.Attrs&uv.AttrStrikethrough != 0}
+		span := ui.Span{Text: cell.Content, Size: terminalFont, Font: "Menlo", Color: fg, Underline: st.Underline != 0 || cell.Link.URL != "", Italic: st.Attrs&uv.AttrItalic != 0, Strikethrough: st.Attrs&uv.AttrStrikethrough != 0}
 		if st.Attrs&uv.AttrBold != 0 {
 			span.Weight = 700
 		}

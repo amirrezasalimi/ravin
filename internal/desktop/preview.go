@@ -210,7 +210,8 @@ func Run() {
 	a.tabs[0].usage = acp.Usage{Used: 14820, Size: 128000, Reported: true}
 	vt := cvt.NewEmulator(51, 30)
 	vt.WriteString("\x1b[1;36mgame-dev\x1b[0m \x1b[35mmain\x1b[0m\r\n\x1b[32m❯\x1b[0m ls\r\n\x1b[34massets   docs   src\x1b[0m   go.mod   README.md\r\n\r\n\x1b[32m❯\x1b[0m go build .\r\n\x1b[32m❯\x1b[0m ")
-	a.terminals = map[string]*terminalView{a.cwd: {session: &terminal.Session{Shell: "zsh"}, frame: terminal.Snapshot(vt, 0)}}
+	_ = a.showDock(terminalDock, "right")
+	a.panelSet().right.active.terminal = &terminalView{session: &terminal.Session{Shell: "zsh"}, frame: terminal.Snapshot(vt, 0)}
 	vt.Close()
 	for _, mode := range []string{"Midnight", "Paper"} {
 		a.opts.TerminalTheme = mode
@@ -229,6 +230,7 @@ func Run() {
 		f.Close()
 	}
 	a.opts.Dock = ""
+	a.tabs[a.current].panels = nil
 	a.opts.TerminalTheme = ""
 	a.settings["1"][1].Options = []acp.Choice{{Name: "Build", Value: "Build"}, {Name: "Plan", Value: "Plan"}}
 	for _, name := range []string{"chat", "inline-edit", "model", "agent-frosted", "model-list", "model-list-narrow", "context-usage", "work", "general", "themes", "collapsed", "narrow", "projects", "appearance", "light", "commands", "commands-narrow", "commands-filtered", "files", "activity", "activity-live", "activity-expanded", "activity-reference", "loading", "markdown", "commands-empty", "commands-empty-narrow", "home"} {

@@ -17,10 +17,13 @@ import (
 	"ravin/internal/acp"
 	"ravin/internal/background"
 	"ravin/internal/plugins"
+	"ravin/internal/terminal"
 	"ravin/internal/theme"
 )
 
 type preferences struct {
+	PersistentTerminals                   bool
+	TerminalProfile                       terminal.Profile
 	TerminalTheme                         string
 	Queue                                 string
 	Dock                                  string
@@ -37,9 +40,10 @@ type preferences struct {
 
 type savedPreferences struct {
 	preferences
-	PanelActions map[string][]string `json:"panelActions,omitempty"`
-	Favorites    map[string]bool     `json:"modelFavorites,omitempty"`
-	Workspace    savedWorkspace      `json:"workspace"`
+	PanelActions    map[string][]string `json:"panelActions,omitempty"`
+	TerminalActions map[string][]string `json:"terminalActions,omitempty"`
+	Favorites       map[string]bool     `json:"modelFavorites,omitempty"`
+	Workspace       savedWorkspace      `json:"workspace"`
 }
 
 func (a *app) setup(dir string) {
@@ -57,6 +61,7 @@ func (a *app) setup(dir string) {
 			a.opts, a.favorites = saved.preferences, saved.Favorites
 			a.saved = saved.Workspace
 			a.panelActions = saved.PanelActions
+			a.terminalActions = saved.TerminalActions
 		}
 	}
 	a.opts.Opacity = max(10, min(100, a.opts.Opacity))
@@ -87,7 +92,7 @@ func (a *app) savePrefs() {
 	if a.h != nil && len(a.tabs) > 0 {
 		a.snapshotWorkspace()
 	}
-	b, _ := json.MarshalIndent(savedPreferences{preferences: a.opts, PanelActions: a.panelActions, Favorites: a.favorites, Workspace: a.saved}, "", "  ")
+	b, _ := json.MarshalIndent(savedPreferences{preferences: a.opts, PanelActions: a.panelActions, TerminalActions: a.terminalActions, Favorites: a.favorites, Workspace: a.saved}, "", "  ")
 	if err := writePreferences(a.configDir, b); err != nil {
 		a.problem = err.Error()
 		return
@@ -151,7 +156,7 @@ func (a *app) settingsNav(c *ui.Context) {
 				if !strings.Contains(strings.ToLower(name), strings.ToLower(a.settingsFilter)) {
 					continue
 				}
-				icon := map[string]string{"General": "gear", "Appearance": "gear", "Activity": "pulse", "Voice": "mic", "Files": "folder", "Projects": "folder", "Devices": "monitor", "Plugins": "grid", "Themes": "grid", "Templates": "left"}[name]
+				icon := map[string]string{"General": "gear", "Appearance": "gear", "Activity": "pulse", "Voice": "mic", "Files": "folder", "Terminal": "terminal", "Projects": "folder", "Devices": "monitor", "Plugins": "grid", "Themes": "grid", "Templates": "left"}[name]
 				if icon == "" {
 					icon = "grid"
 				}
@@ -201,6 +206,24 @@ func (a *app) settingsControls(c *ui.Context) {
 
 func (a *app) nativeSection(c *ui.Context) {
 	switch a.section {
+	case "Terminal":
+		profile := &a.opts.TerminalProfile
+		setting(c, "Keep new terminals running", "Use local tmux. Closing a tab detaches; type exit to end the shell.", func() {
+			ui.Switch(c.Key("persistent"), &a.opts.PersistentTerminals).Label("Keep new terminals running")
+		})
+		ui.Column(c.Key("terminal-profile")).Padding(16).FillWidth().Gap(10).Children(func() {
+			ui.Text(c, "Shell executable").TextColor(ink).Bold()
+			ui.TextInput(c.Key("shell"), &profile.Shell).FillWidth().Label("Shell executable").Placeholder("System default")
+			ui.Text(c, "Environment variables").TextColor(ink).Bold()
+			ui.TextArea(c.Key("env"), &profile.Environment).FillWidth().Lines(3, 8).Label("Environment variables").Placeholder("NAME=value")
+			ui.Text(c, "One variable per line. Values are saved in plain text. Changes apply to new or restarted terminals.").TextColor(muted).FillWidth().FontSize(12)
+			if err := profile.Validate(); err != nil {
+				ui.Text(c, err.Error()).TextColor(danger).FillWidth()
+			}
+			if chip(c.Key("reset"), "Use system defaults").Clicked() {
+				*profile = terminal.Profile{}
+			}
+		})
 	case "About & updates":
 		a.aboutSettings(c)
 	case "Themes":

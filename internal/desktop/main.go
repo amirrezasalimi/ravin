@@ -148,14 +148,25 @@ func Run() {
 				w.Update(func() { a.updates.open = true })
 				return
 			}
-			if !discard && a.hasFileEdits() {
+			if discard {
+				return
+			}
+			edits, busy := a.hasFileEdits(), a.hasBusyTerminals()
+			if edits || busy {
 				e.PreventDefault()
 				if confirming {
 					return
 				}
 				confirming = true
+				message, detail := "Discard unsaved file edits?", "Return to the file viewer to save your changes."
+				if busy {
+					message, detail = "Close busy terminals?", "Closing Ravin will end your shells and may interrupt running commands."
+					if edits {
+						detail += " Unsaved file edits will also be lost."
+					}
+				}
 				go func() {
-					r, err := mygo.Dialog.Message(mygo.MessageOptions{Parent: w, Message: "Discard unsaved file edits?", Detail: "Return to the file viewer to save your changes.", Buttons: []string{"Cancel", "Discard and close"}, DestructiveButtons: []int{1}})
+					r, err := mygo.Dialog.Message(mygo.MessageOptions{Parent: w, Message: message, Detail: detail, Buttons: []string{"Cancel", "Discard and close"}, DestructiveButtons: []int{1}})
 					w.Update(func() {
 						confirming = false
 						if err == nil && r.Button == 1 {

@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"ravin/internal/terminal"
 )
 
 // A chat owns its panels. Moving a tab transfers the instance, including its
@@ -19,6 +21,8 @@ type panelTab struct {
 	Key                    string          `json:"key"`
 	Data                   json.RawMessage `json:"data,omitempty"`
 	view                   *panelDocument
+	terminal               *terminalView
+	target                 terminal.Target
 	input                  string
 	preview, wrap, restore bool
 	line                   int
@@ -26,6 +30,9 @@ type panelTab struct {
 }
 
 type panelStack struct {
+	joining                bool
+	target                 terminal.Target
+	command                string
 	width                  float32
 	tabs                   []*panelTab
 	active                 *panelTab // nil shows the launcher without discarding tabs
@@ -43,7 +50,8 @@ type savedStack struct {
 	Width   float32
 }
 type savedPanel struct {
-	Zoom                   int `json:",omitempty"`
+	Target                 terminal.Target `json:",omitzero"`
+	Zoom                   int             `json:",omitempty"`
 	Kind, Key, Title, Icon string
 	Data                   json.RawMessage `json:",omitempty"`
 	Input                  string          `json:",omitempty"`
@@ -57,7 +65,7 @@ func (s *panelSet) snapshot() *savedPanels {
 	save := func(p *panelStack) savedStack {
 		out := savedStack{Visible: p.visible, Width: p.width}
 		for _, t := range p.tabs {
-			out.Tabs = append(out.Tabs, savedPanel{Kind: t.Kind, Key: t.Key, Title: t.Title, Icon: t.Icon, Data: t.Data, Input: t.input, Preview: t.preview, Wrap: t.wrap, Zoom: t.zoom})
+			out.Tabs = append(out.Tabs, savedPanel{Kind: t.Kind, Key: t.Key, Title: t.Title, Icon: t.Icon, Data: t.Data, Input: t.input, Preview: t.preview, Wrap: t.wrap, Zoom: t.zoom, Target: t.target})
 			if t == p.active {
 				out.Active = len(out.Tabs)
 			}
@@ -77,6 +85,9 @@ func (a *app) restorePanels(dir string, s *savedPanels) *panelSet {
 			a.panelSerial++
 			t := &panelTab{ID: a.panelSerial, Kind: item.Kind, Key: item.Key, Icon: item.Icon, Title: item.Title, Data: item.Data, input: item.Input, preview: item.Preview, wrap: item.Wrap, restore: true}
 			t.zoom = clampZoom(item.Zoom)
+			if t.Kind == "dock" && t.Key == terminalDock {
+				t.target = item.Target
+			}
 			p.tabs = append(p.tabs, t)
 			if i+1 == saved.Active {
 				p.active, p.reveal = t, true
@@ -95,6 +106,7 @@ type panelSet struct {
 func (a *app) panelSet() *panelSet {
 	t := &a.tabs[a.current]
 	if t.panels == nil || t.panels.dir != a.cwd {
+		t.panels.stopTerminals()
 		t.panels = &panelSet{dir: a.cwd}
 	}
 	return t.panels
@@ -157,13 +169,16 @@ func (a *app) panelChanged(side string) {
 	s := a.panelSet()
 	p := s.side(side)
 	a.opts.LeftDock, a.opts.Dock = s.left.dock(), s.right.dock()
-	a.focusTerminal = p.dock() == terminalDock
+	if p.dock() == terminalDock && p.active.terminal != nil {
+		p.active.terminal.focus = true
+	}
 	if a.opts.LeftDock != terminalDock && a.opts.Dock != terminalDock {
 		a.terminalFocused = false
 	}
 	p.focus = p.visible && p.active == nil
 	p.reveal = p.active != nil
 	p.adding = false
+	p.joining = false
 	a.focusPrompt = !p.visible
 	a.notify("panel.changed", props{"side": side, "name": p.dock(), "left": a.opts.LeftDock, "right": a.opts.Dock, "panel": a.panelContext()})
 }
@@ -216,9 +231,17 @@ func (a *app) movePanel(t *panelTab, side string, index int) {
 func (a *app) openPanel(side string, t *panelTab) {
 	a.preferences = false
 	s := a.panelSet()
-	for _, p := range []*panelStack{&s.left, &s.right} {
-		for _, existing := range p.tabs {
-			if existing.Kind == t.Kind && existing.Key == t.Key {
+	if t.Kind == "dock" && t.Key == terminalDock {
+		t.Title = s.nextTerminalTitle(t.Title)
+		if a.opts.PersistentTerminals && t.target == (terminal.Target{}) {
+			t.target = terminal.NewTarget()
+		}
+	} else {
+		for _, p := range []*panelStack{&s.left, &s.right} {
+			for _, existing := range p.tabs {
+				if existing.Kind != t.Kind || existing.Key != t.Key {
+					continue
+				}
 				if p != s.side(side) {
 					a.movePanel(existing, side, -1)
 					return
@@ -286,6 +309,10 @@ func (a *app) panelAction(raw json.RawMessage) error {
 				if t.dirty() {
 					return fmt.Errorf("save or discard file edits first")
 				}
+				if t.busyTerminal() {
+					return fmt.Errorf("close the busy terminal from its tab")
+				}
+				t.stopTerminal()
 				p.remove(t)
 			case "move":
 				a.movePanel(t, req.Side, req.Index-1)
@@ -390,7 +417,8 @@ func (a *app) panelStrip(c *ui.Context, side string, p *panelStack, hover bool) 
 	ui.Row(c.Key("strip")).Height(42).FillWidth().PaddingX(7).AlignItems(ui.Center).Children(func() {
 		ui.ScrollHorizontal(c.Key("tabs")).Height(32).MinWidth(0).Scrollbars(false).AlignItems(ui.Center).Gap(2).Children(func() {
 			for i, t := range p.tabs {
-				tab := ui.Row(c.Key(t.ID)).Height(28).MaxWidth(185).Shrink(0).PaddingX(4).Gap(6).AlignItems(ui.Center).Radius(8).Focusable().Cursor(ui.CursorPointer).Drag(draggedPanel{t}).Label(t.Title).Tooltip(t.Title)
+				title := t.displayTitle()
+				tab := ui.Row(c.Key(t.ID)).Height(28).MaxWidth(185).Shrink(0).PaddingX(4).Gap(6).AlignItems(ui.Center).Radius(8).Focusable().Cursor(ui.CursorPointer).Drag(draggedPanel{t}).Label(title).Tooltip(title)
 				if p.reveal && t == p.active {
 					tab.ScrollIntoView()
 					p.reveal = false
@@ -428,21 +456,34 @@ func (a *app) panelStrip(c *ui.Context, side string, p *panelStack, hover bool) 
 						t.view.confirm = true
 						return
 					}
-					p.remove(t)
-					a.panelChanged(side)
+					a.closePanels(side, []*panelTab{t}, nil)
 				}
 				tab.ContextMenu(func(m *ui.Menu) {
+					if t.Kind == "dock" && t.Key == terminalDock {
+						if cmd := t.target.AttachCommand(); cmd != "" && m.Item("Copy attach command").Chosen() {
+							c.WriteClipboard(cmd)
+						}
+						if m.Item("New terminal").Chosen() {
+							change = func() { _ = a.newDock(terminalDock, side) }
+						}
+						if m.Item("New terminal in " + other + " split").Chosen() {
+							change = func() { _ = a.newDock(terminalDock, other) }
+						}
+					}
 					if m.Item("Move to " + other + " split").Chosen() {
 						change = func() { a.movePanel(t, other, -1) }
 					}
-					if m.Item("Close tab").Chosen() {
+					closeLabel := "Close tab"
+					if t.target.Name != "" {
+						closeLabel = "Detach and close tab"
+					}
+					if m.Item(closeLabel).Chosen() {
 						change = closeTab
 					}
 					if m.Item("Close other tabs").Disabled(len(p.tabs) < 2).Chosen() {
 						change = func() {
-							p.tabs = slices.DeleteFunc(p.tabs, func(x *panelTab) bool { return x != t && !x.dirty() })
-							p.active = t
-							a.panelChanged(side)
+							others := slices.DeleteFunc(slices.Clone(p.tabs), func(x *panelTab) bool { return x == t || x.dirty() })
+							a.closePanels(side, others, t)
 						}
 					}
 					a.pluginMenu(c, m, "panelTab", props{"side": side, "item": t})
@@ -466,7 +507,7 @@ func (a *app) panelStrip(c *ui.Context, side string, p *panelStack, hover bool) 
 						if p.active == t || tab.Hovered() {
 							color = ink
 						}
-						ui.Text(c, t.Title).FontSize(12).FontWeight(600).TextColor(color).MaxLines(1).Ellipsis("…").MinWidth(0)
+						ui.Text(c, title).FontSize(12).FontWeight(600).TextColor(color).MaxLines(1).Ellipsis("…").MinWidth(0)
 					})
 					ui.Row(c).Size(18, 18).Center().Children(func() {
 						if t.dirty() && !tab.Hovered() {

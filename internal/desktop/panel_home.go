@@ -8,6 +8,8 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+
+	"ravin/internal/terminal"
 )
 
 type panelChoice struct {
@@ -79,6 +81,20 @@ func (a *app) panelHome(c *ui.Context, side string, p *panelStack) {
 			}
 		})
 		panelHeading(c, "Actions")
+		for i, cmd := range a.terminalActions[a.cwd] {
+			ui.Row(c.Key("shell:" + cmd)).FillWidth().AlignItems(ui.Center).Children(func() {
+				glyph(c, "terminal").Size(14, 14).TextColor(muted)
+				if flat(c, cmd).Grow(1).MinWidth(0).Tooltip("Run in new terminal: " + cmd).Clicked() {
+					if a.newDock(terminalDock, side) == nil {
+						a.startTerminalCommand(p.active, cmd)
+					}
+				}
+				if action(c, "close", "Remove terminal command", false) {
+					a.terminalActions[a.cwd] = slices.Delete(slices.Clone(a.terminalActions[a.cwd]), i, i+1)
+					a.workspaceDirty = true
+				}
+			})
+		}
 		if a.panelActions == nil {
 			a.panelActions = map[string][]string{}
 		}
@@ -95,8 +111,21 @@ func (a *app) panelHome(c *ui.Context, side string, p *panelStack) {
 		}
 		if a.panelRow(c, "plus", "Add action", "", false) {
 			p.adding = !p.adding
+			p.joining = false
 		}
 		if p.adding {
+			ui.Row(c.Key("terminal-action")).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
+				field := ui.TextInput(c.Key("command"), &p.command).Placeholder("Terminal command").Label("Terminal command").Grow(1).MinWidth(0)
+				cmd := strings.TrimSpace(p.command)
+				invalid := cmd == "" || strings.ContainsAny(cmd, "\r\n\x00") || slices.Contains(a.terminalActions[a.cwd], cmd)
+				if (iconAction(c, "plus", "Save terminal command", invalid, 24, 14) || field.Submitted()) && !invalid {
+					if a.terminalActions == nil {
+						a.terminalActions = map[string][]string{}
+					}
+					a.terminalActions[a.cwd] = append(a.terminalActions[a.cwd], cmd)
+					p.command, p.adding, a.workspaceDirty = "", false, true
+				}
+			})
 			for _, cmd := range a.lua.Commands {
 				if a.panelRow(c, "command", cmd, "", slices.Contains(a.panelActions[a.cwd], cmd)) {
 					a.panelActions[a.cwd] = append(a.panelActions[a.cwd], cmd)
@@ -110,10 +139,13 @@ func (a *app) panelHome(c *ui.Context, side string, p *panelStack) {
 		for _, item := range panelChoices {
 			disabled := item.kind == "fork" && (!a.caps.Fork || a.sid == "" || a.busy)
 			a.surface(c, "panelChoice", props{"side": side, "kind": item.kind, "title": item.title, "key": item.key, "icon": item.icon}, func() {
-				if a.panelRow(c, item.icon, item.title, item.key, disabled) || !disabled && body.FocusWithin() && body.Shortcut(0, ui.KeyA+ui.Key(item.key[0]-'A')) {
+				if a.panelRow(c, item.icon, item.title, item.key, disabled) || !disabled && !p.adding && !p.joining && body.FocusWithin() && body.Shortcut(0, ui.KeyA+ui.Key(item.key[0]-'A')) {
 					a.launchPanel(side, item)
 				}
 			})
+			if item.kind == "terminal" {
+				a.sharedTerminalForm(c, side, p)
+			}
 		}
 		for _, d := range a.lua.Docks {
 			if d.Name != terminalDock && a.panelRow(c.Key(d.Name), d.Icon, d.Title, "", false) {
@@ -144,10 +176,40 @@ func (a *app) panelHome(c *ui.Context, side string, p *panelStack) {
 	})
 }
 
+func (a *app) sharedTerminalForm(c *ui.Context, side string, p *panelStack) {
+	if a.panelRow(c, "monitor", "Persistent or SSH terminal", "", false) {
+		p.joining, p.adding = !p.joining, false
+	}
+	if !p.joining {
+		return
+	}
+	ui.Column(c.Key("connect-terminal")).FillWidth().Padding(8).Gap(8).Children(func() {
+		ui.TextInput(c.Key("host"), &p.target.Host).Label("SSH host").Placeholder("user@host or blank for local").FillWidth()
+		name := ui.TextInput(c.Key("session"), &p.target.Name).Label("Session name").Placeholder("Session name (optional)").FillWidth()
+		target := terminal.Target{Host: strings.TrimSpace(p.target.Host), Name: strings.TrimSpace(p.target.Name)}
+		if target.Name == "" {
+			target.Name = "auto"
+		}
+		err := target.Validate()
+		hint := "Requires tmux on the host. Use the same account and session name on another device to share input and output."
+		if err != nil {
+			hint = err.Error()
+		}
+		ui.Text(c, hint).FillWidth().FontSize(12).TextColor(muted)
+		if (chip(c.Key("join"), "Start or join").Disabled(err != nil).Clicked() || name.Submitted()) && err == nil {
+			if strings.TrimSpace(p.target.Name) == "" {
+				target.Name = terminal.NewTarget().Name
+			}
+			a.openPanel(side, &panelTab{Kind: "dock", Key: terminalDock, Icon: "terminal", Title: "Terminal", target: target})
+			p.target = terminal.Target{}
+		}
+	})
+}
+
 func (a *app) launchPanel(side string, item panelChoice) {
 	switch item.kind {
 	case "terminal":
-		_ = a.showDock(terminalDock, side)
+		_ = a.newDock(terminalDock, side)
 	case "fork":
 		a.forkToPanel(side)
 	case "files":
@@ -168,11 +230,11 @@ func (a *app) panelBody(c *ui.Context, side string, t *panelTab) {
 	case "dock":
 		var native parts
 		if t.Key == terminalDock {
-			native = parts{"terminal": func(w widget) { a.terminalView(c, w.Text) }}
+			native = parts{"terminal": func(w widget) { a.terminalView(c, t, w.Text) }}
 		}
 		data := props{"name": t.Key, "title": t.Title, "side": side}
 		ui.Row(c.Key("header")).FillWidth().AlignItems(ui.Center).Children(func() {
-			a.component(c, "pluginDockHeader", data, parts{"title": func(widget) { fadingTitle(c, t.Title, ink) }})
+			a.component(c, "pluginDockHeader", data, parts{"title": func(widget) { fadingTitle(c, t.displayTitle(), ink) }})
 		})
 		a.component(c, "pluginDock", data, native)
 	case "files", "changes", "history", "commit":

@@ -22,6 +22,18 @@ Work across project tabs, read streaming Markdown, inspect tool calls, and open 
 
 Open the right panel with **⇧⌘B**. Use **F** for the file viewer, **T** for Terminal, or pin a Lua command with **Add action**. Drag panel tabs across the chat to move them between splits. See the [panel plugin example](examples/panel-notes).
 
+Each **+ → Terminal** opens a separate shell in the chat’s project directory. Right-click a terminal tab to open another shell in either split. Moving or hiding a tab keeps its shell running. By default, closing a tab ends its shell and Ravin asks first if it detects a running command.
+
+Use **Add action → Terminal command** to save a project command. Click it to run it in a new terminal. **Settings → Terminal** sets the shell executable and environment for new or restarted shells. Saved commands and environment values are stored in plain text in preferences.
+
+### Persistent and shared terminals
+
+Choose **+ → Persistent or SSH terminal**. Enter a session name such as `dev`, or leave it blank for a generated name. Leave the host blank to run locally, or enter an SSH alias or `user@host`. **Start or join** connects to the named session or starts it if missing. The host needs `tmux` on its PATH. Remote terminals use your OpenSSH configuration and the remote account’s shell and home directory.
+
+- To keep all new local terminals running, enable **Settings → Terminal → Keep new terminals running**.
+- To share a shell, connect from another device with SSH access to the same host and account using the same session name. Both devices can type and see output. **Copy attach command** also lets you join from a command line (run local attach commands on the host).
+- Closing a persistent tab detaches it. Leave the tab open when quitting Ravin to reconnect when the workspace reopens. Type `exit` in the shell to end it for everyone. Sessions live in tmux on the host and do not survive a host reboot.
+
 Click a local image, GIF or video preview in chat to open it in the right panel. Use Markdown such as `![Demo](./output/demo.mp4)` or a `file:///` URL inside the chat’s project. Animated GIFs loop in the viewer. Video playback supports MP4, MOV and other formats available through your system’s codecs.
 
 Drag a file, file tab or media preview into the prompt to attach it. With an image open in the right panel, press **Ctrl+C** or **⌘C** to copy it at full resolution. For animated GIFs, this copies the first frame.

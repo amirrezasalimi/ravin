@@ -48,6 +48,11 @@ func (a *app) view(c *ui.Context) {
 	a.initWorkspace()
 	defer a.applyPanelZoom(c)
 	a.preparePanels()
+	set := a.panelSet()
+	focused := func(p *panelStack) bool {
+		return p.visible && p.active != nil && p.active.terminal != nil && p.active.terminal.screen.Focused(c)
+	}
+	a.terminalFocused = focused(&set.left) || focused(&set.right)
 	width, height := c.Size()
 	a.windowHeight, a.focused = height, c.WindowActive()
 	defer a.checkLatest(c)
@@ -74,7 +79,11 @@ func (a *app) view(c *ui.Context) {
 			}
 		})
 		a.bar(c)
-		a.sessionDialog(c)
+		if a.terminalConfirm != nil {
+			a.terminalDialog(c)
+		} else {
+			a.sessionDialog(c)
+		}
 		a.updateDialog(c)
 		if a.palette {
 			a.surface(c, "commandPalette", nil, func() { a.commandPalette(c) })

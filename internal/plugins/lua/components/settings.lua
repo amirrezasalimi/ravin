@@ -1,6 +1,6 @@
 local ui=ravin.ui
 ravin.sections={
-  {'Personal','General','Appearance','Activity','Files','Shortcuts'},
+  {'Personal','General','Appearance','Activity','Files','Terminal','Shortcuts'},
   {'Devices','Providers','MCP','Devices','Projects'},
   {'Customize','Plugins','Themes','Templates'},
   {'Ravin','About & updates'}

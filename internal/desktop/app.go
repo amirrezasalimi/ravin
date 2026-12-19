@@ -15,42 +15,43 @@ import (
 )
 
 type app struct {
-	zoom                           panelZoom
-	splitChange                    func()
-	passiveChat                    bool
-	panelSerial                    int
-	panelReady                     bool
-	panelActions                   map[string][]string
-	updates                        updateState
-	windowControls                 func(*ui.Context)
-	quota                          *quotaState
-	syncLatest                     *latestCheck
-	sessionLink                    string
-	syntax                         syntaxTheme
-	terminals                      map[string]*terminalView
-	terminalFocused, focusTerminal bool
-	turn                           *activeTurn
-	interruptTurn                  *activeTurn
-	interruptUntil                 time.Time
-	activeTurns                    map[string]*activeTurn
-	bridge                         *bridge.Bridge
-	proposal                       *plugins.Proposal
-	reviewID                       string
-	reviewAction                   string
-	installing                     bool
-	windowWidth                    float32
-	pictures                       map[string]*ui.Bitmap
-	lightbox                       string
-	previewFile                    *draftFile
-	previewImage                   *ui.Bitmap
-	presentation                   presentation
-	widgetTrees                    map[string]*widget
-	favorites                      map[string]bool
-	starredOnly                    bool
-	selectorMenu                   string
-	loading                        *chatTab
-	lastPrefs                      preferences
-	saveAt                         time.Time
+	zoom            panelZoom
+	splitChange     func()
+	passiveChat     bool
+	panelSerial     int
+	panelReady      bool
+	panelActions    map[string][]string
+	terminalActions map[string][]string
+	updates         updateState
+	windowControls  func(*ui.Context)
+	quota           *quotaState
+	syncLatest      *latestCheck
+	sessionLink     string
+	syntax          syntaxTheme
+	terminalFocused bool
+	terminalConfirm func()
+	turn            *activeTurn
+	interruptTurn   *activeTurn
+	interruptUntil  time.Time
+	activeTurns     map[string]*activeTurn
+	bridge          *bridge.Bridge
+	proposal        *plugins.Proposal
+	reviewID        string
+	reviewAction    string
+	installing      bool
+	windowWidth     float32
+	pictures        map[string]*ui.Bitmap
+	lightbox        string
+	previewFile     *draftFile
+	previewImage    *ui.Bitmap
+	presentation    presentation
+	widgetTrees     map[string]*widget
+	favorites       map[string]bool
+	starredOnly     bool
+	selectorMenu    string
+	loading         *chatTab
+	lastPrefs       preferences
+	saveAt          time.Time
 	workspace
 	*connection
 	ctx                                 context.Context

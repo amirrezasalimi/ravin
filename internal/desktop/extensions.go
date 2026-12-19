@@ -478,6 +478,25 @@ func (a *app) showDock(name, side string) error {
 		a.panelChanged(side)
 		return nil
 	}
+	if name == terminalDock {
+		stack := a.panelSet().side(side)
+		if stack.active != nil && stack.active.Key == name && stack.active.Kind == "dock" {
+			stack.visible = true
+			a.panelChanged(side)
+			return nil
+		}
+		for i := len(stack.tabs) - 1; i >= 0; i-- {
+			if t := stack.tabs[i]; t.Kind == "dock" && t.Key == name {
+				stack.active, stack.visible = t, true
+				a.panelChanged(side)
+				return nil
+			}
+		}
+	}
+	return a.newDock(name, side)
+}
+
+func (a *app) newDock(name, side string) error {
 	for _, d := range a.lua.Docks {
 		if d.Name == name {
 			a.openPanel(side, &panelTab{Kind: "dock", Key: name, Title: d.Title, Icon: d.Icon})
