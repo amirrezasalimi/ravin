@@ -142,11 +142,12 @@ const interruptHint = "Press Esc again to interrupt"
 
 func (a *app) shortcuts(c *ui.Context) {
 	modal := a.dialog != "" || a.renaming != "" || a.previewImage != nil || a.lightbox != "" || a.updates.open
-	canInterrupt := a.asking && a.turn != nil && !a.turn.pending && !a.turn.stopped &&
+	job := a.tabs[a.current].compact
+	canInterrupt := (a.asking && a.turn != nil && !a.turn.pending && !a.turn.stopped || job != nil && !job.stopping) &&
 		!a.preferences && !a.workOpen && a.picker == "" && len(a.permissions) == 0 &&
 		!modal && !a.palette && !a.terminalFocused && !a.presentation.Queue.Editing && len(a.marked) == 0
-	if a.interruptTurn != nil && (!canInterrupt || a.interruptTurn != a.turn || a.notice != interruptHint || !c.Now().Before(a.interruptUntil)) {
-		a.interruptTurn = nil
+	if (a.interruptTurn != nil || a.interruptCompact != nil) && (!canInterrupt || a.interruptTurn != a.turn || a.interruptCompact != job || a.notice != interruptHint || !c.Now().Before(a.interruptUntil)) {
+		a.interruptTurn, a.interruptCompact = nil, nil
 		if a.notice == interruptHint {
 			a.notice = ""
 		}
@@ -174,14 +175,14 @@ func (a *app) shortcuts(c *ui.Context) {
 		return
 	}
 	if canInterrupt && c.Shortcut(0, ui.KeyEscape) && !c.ShortcutRepeated() {
-		if a.opts.Escape || a.interruptTurn == a.turn {
-			a.interruptTurn = nil
+		if a.opts.Escape || a.interruptTurn == a.turn && a.interruptCompact == job {
+			a.interruptTurn, a.interruptCompact = nil, nil
 			if a.notice == interruptHint {
 				a.notice = ""
 			}
 			a.stop()
 		} else {
-			a.interruptTurn, a.interruptUntil = a.turn, c.Now().Add(time.Second)
+			a.interruptTurn, a.interruptCompact, a.interruptUntil = a.turn, job, c.Now().Add(time.Second)
 			a.notice, a.noticeUntil = interruptHint, time.Now().Add(time.Second)
 		}
 		return

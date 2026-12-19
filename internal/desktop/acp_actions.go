@@ -79,13 +79,13 @@ func (a *app) acpAction(req bridge.ACPAction) error {
 		return fmt.Errorf("ACP disconnected")
 	}
 	if req.Action == "cancel" {
-		if !a.asking {
+		if !a.asking && tab.compact == nil {
 			return fmt.Errorf("no running prompt")
 		}
 		a.stop()
 		return nil
 	}
-	if a.busy || a.loading != nil || a.turn != nil || a.turns != nil || a.dialog != "" {
+	if a.busy || tab.compact != nil || a.loading != nil || a.turn != nil || a.turns != nil || a.dialog != "" {
 		return fmt.Errorf("workspace busy")
 	}
 	if p := tab.pages; p != nil && (!p.ready || !p.loaded) && req.Action != "refresh" {

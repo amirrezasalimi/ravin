@@ -16,7 +16,8 @@ type Provider struct {
 	AuthFailure     func(context.Context, string, string, time.Time) string
 	RenameAccount   func(context.Context, string, string, string) error
 	CompactModel    func(*string) (string, error)
-	Compact         func(context.Context, string, string) (time.Time, error)
+	Compact         func(context.Context, string, string, func(string)) (time.Time, error)
+	StopCompact     func(context.Context, string, string) (bool, error)
 	canSteer        func(context.Context, string) bool
 	Steer           func(ctx context.Context, dir, sessionID, text string) (messageID string, err error)
 	Reload          func(context.Context, string) error
@@ -87,6 +88,7 @@ type Usage struct {
 	Used, Size int64
 	Model      string
 	Reported   bool
+	Estimated  bool
 }
 type Capabilities struct{ List, Load, Fork, Resume, Image, EmbeddedContext, Steer bool }
 type Turn struct{ ID, Text string }

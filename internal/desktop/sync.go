@@ -130,23 +130,31 @@ func (a *app) trackCompaction(events []acp.Event) {
 		if e.Compaction == "" {
 			continue
 		}
-		if e.At.Before(t.compactSince) {
+		if t.compact != nil && e.At.Before(t.compact.since) {
 			break
 		}
 		if e.Compaction != "running" {
-			t.compactSince, t.compactUntil = time.Time{}, time.Time{}
+			if t.compact != nil {
+				t.compact = nil
+				if e.Compaction == "completed" {
+					a.queueDo("compacted")
+				} else {
+					a.queueDo("failed")
+				}
+			}
 			return
 		}
-		if t.compactUntil.IsZero() {
-			t.compactSince, t.compactUntil = e.At, time.Now().Add(5*time.Minute)
+		if t.compact == nil {
+			t.compact = &compaction{since: e.At, until: time.Now().Add(5 * time.Minute)}
 		}
 		break
 	}
-	if t.compactUntil.IsZero() {
+	if t.compact == nil {
 		return
 	}
-	if time.Now().After(t.compactUntil) {
-		t.compactSince, t.compactUntil = time.Time{}, time.Time{}
+	if time.Now().After(t.compact.until) {
+		t.compact = nil
+		a.queueDo("failed")
 		a.problem = "Compaction hasn’t been confirmed. Return to this tab to check again."
 		return
 	}
@@ -211,7 +219,10 @@ func (a *app) mergeLatest(page acp.Page) {
 		a.messages = slices.Replace(old, start, len(old), fresh...)
 	}
 	t.messages = a.messages
-	if page.Usage.Reported {
+	if page.Usage.Reported || page.Usage.Estimated {
+		if page.Usage.Estimated {
+			page.Usage.Model, page.Usage.Size = t.usage.Model, t.usage.Size
+		}
 		t.usageRevision++
 		t.usage = page.Usage
 	}

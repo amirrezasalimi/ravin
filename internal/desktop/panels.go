@@ -160,7 +160,7 @@ func (a *app) snapshot(s *plugins.Runtime, width float32) ([]byte, error) {
 		"options": props{"terminalTheme": terminalTheme, "queue": a.queueMode(), "voice": a.opts.Voice, "compact": a.opts.Compact, "escape": a.opts.Escape, "cmdEnter": a.opts.CmdEnter,
 			"light": a.opts.Light, "sky": a.opts.Sky, "frosted": a.opts.Frosted, "opacity": a.opts.Opacity},
 		"theme": a.activeTheme(), "light": a.opts.Light, "width": width, "files": a.files,
-		"selectors": selectors, "usage": props{"reported": u.Reported, "used": u.Used, "size": u.Size},
+		"selectors": selectors, "usage": props{"reported": u.Reported, "estimated": u.Estimated, "used": u.Used, "size": u.Size},
 		"capabilities": a.acpCapabilities(),
 	})
 }

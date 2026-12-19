@@ -18,8 +18,8 @@ type chatTab struct {
 	zoom                         int
 	group                        *chatGroup
 	panels                       *panelSet
-	compactSince, compactUntil   time.Time
-	summaries                    map[string]*bool
+	compact                      *compaction
+	summaries                    map[string]*summaryState
 	selectionStart, selectionEnd int
 	restoreCaret                 bool
 	chips                        []draftChip
@@ -100,7 +100,7 @@ func (a *app) findTab(id string) int {
 func (a *app) bindSession(id string) {
 	a.initWorkspace()
 	if t := &a.tabs[a.current]; t.id != id {
-		t.compactSince, t.compactUntil = time.Time{}, time.Time{}
+		t.compact = nil
 		t.summaries = nil
 	}
 	a.sid = id

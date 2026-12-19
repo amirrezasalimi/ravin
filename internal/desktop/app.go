@@ -15,43 +15,44 @@ import (
 )
 
 type app struct {
-	zoom            panelZoom
-	splitChange     func()
-	passiveChat     bool
-	panelSerial     int
-	panelReady      bool
-	panelActions    map[string][]string
-	terminalActions map[string][]string
-	updates         updateState
-	windowControls  func(*ui.Context)
-	quota           *quotaState
-	syncLatest      *latestCheck
-	sessionLink     string
-	syntax          syntaxTheme
-	terminalFocused bool
-	terminalConfirm func()
-	turn            *activeTurn
-	interruptTurn   *activeTurn
-	interruptUntil  time.Time
-	activeTurns     map[string]*activeTurn
-	bridge          *bridge.Bridge
-	proposal        *plugins.Proposal
-	reviewID        string
-	reviewAction    string
-	installing      bool
-	windowWidth     float32
-	pictures        map[string]*ui.Bitmap
-	lightbox        string
-	previewFile     *draftFile
-	previewImage    *ui.Bitmap
-	presentation    presentation
-	widgetTrees     map[string]*widget
-	favorites       map[string]bool
-	starredOnly     bool
-	selectorMenu    string
-	loading         *chatTab
-	lastPrefs       preferences
-	saveAt          time.Time
+	zoom             panelZoom
+	splitChange      func()
+	passiveChat      bool
+	panelSerial      int
+	panelReady       bool
+	panelActions     map[string][]string
+	terminalActions  map[string][]string
+	updates          updateState
+	windowControls   func(*ui.Context)
+	quota            *quotaState
+	syncLatest       *latestCheck
+	sessionLink      string
+	syntax           syntaxTheme
+	terminalFocused  bool
+	terminalConfirm  func()
+	turn             *activeTurn
+	interruptTurn    *activeTurn
+	interruptCompact *compaction
+	interruptUntil   time.Time
+	activeTurns      map[string]*activeTurn
+	bridge           *bridge.Bridge
+	proposal         *plugins.Proposal
+	reviewID         string
+	reviewAction     string
+	installing       bool
+	windowWidth      float32
+	pictures         map[string]*ui.Bitmap
+	lightbox         string
+	previewFile      *draftFile
+	previewImage     *ui.Bitmap
+	presentation     presentation
+	widgetTrees      map[string]*widget
+	favorites        map[string]bool
+	starredOnly      bool
+	selectorMenu     string
+	loading          *chatTab
+	lastPrefs        preferences
+	saveAt           time.Time
 	workspace
 	*connection
 	ctx                                 context.Context
@@ -322,9 +323,15 @@ func (a *app) list() error {
 	return err
 }
 
+type compaction struct {
+	since, until time.Time
+	draft        strings.Builder
+	stopping     bool
+}
+
 func (a *app) compactSession() {
 	id, dir, compact := a.sid, a.cwd, acp.Providers[a.key].Compact
-	if time.Now().Before(a.tabs[a.current].compactUntil) {
+	if a.tabs[a.current].compact != nil {
 		a.notice, a.noticeUntil = "Compaction already in progress", time.Now().Add(4*time.Second)
 		return
 	}
@@ -338,20 +345,66 @@ func (a *app) compactSession() {
 	}
 	a.draft, a.focusPrompt = "", true
 	a.cancelLatest()
-	var created time.Time
-	a.taskThen(func() error {
-		var err error
-		created, err = compact(a.ctx, dir, id)
-		return err
-	}, func() {
-		if a.sid != id || a.cwd != dir {
-			return
-		}
-		t := &a.tabs[a.current]
-		t.compactSince, t.compactUntil = created, time.Now().Add(5*time.Minute)
-		a.follow = true
-		a.scheduleLatest()
-	})
+	job := &compaction{}
+	a.tabs[a.current].compact = job
+	a.busy, a.problem = true, ""
+	go func() {
+		created, err := compact(a.ctx, dir, id, func(text string) {
+			a.update(func() { job.draft.WriteString(text) })
+		})
+		a.update(func() {
+			a.busy = false
+			if a.tabs[a.current].compact != job {
+				return
+			}
+			if err != nil {
+				a.problem = err.Error()
+				a.tabs[a.current].compact = nil
+				a.queueDo("failed")
+				return
+			}
+			job.since, job.until = created, time.Now().Add(5*time.Minute)
+			a.follow = true
+			if job.stopping {
+				a.stopCompaction(job)
+			} else {
+				a.scheduleLatest()
+			}
+		})
+	}()
+}
+
+func (a *app) stopCompaction(job *compaction) {
+	stop := acp.Providers[a.key].StopCompact
+	if stop == nil {
+		return
+	}
+	job.stopping = true
+	if job.until.IsZero() {
+		return
+	} // Wait for the inbox receipt before interrupting.
+	a.cancelLatest()
+	id, dir := a.sid, a.cwd
+	a.busy = true
+	go func() {
+		stopped, err := stop(a.ctx, dir, id)
+		a.update(func() {
+			a.busy = false
+			if a.tabs[a.current].compact != job {
+				return
+			}
+			job.stopping = false
+			if err != nil {
+				a.problem = err.Error()
+			} else if stopped {
+				a.tabs[a.current].compact = nil
+				a.queueDo("stopped")
+			} else {
+				a.notice, a.noticeUntil = "No running compaction found. Checking status…", time.Now().Add(3*time.Second)
+			}
+			a.scheduleLatest()
+		})
+	}()
 }
 
 func (a *app) send() {
@@ -394,7 +447,7 @@ func (a *app) send() {
 		a.scriptError = "Unknown plugin command"
 		return
 	}
-	if a.presentation.Queue.Editing || (a.queueMode() != "Off" && (a.turn != nil || !a.busy && a.presentation.Queue.Count > 0)) {
+	if tab.compact != nil || a.presentation.Queue.Editing || (a.queueMode() != "Off" && (a.turn != nil || !a.busy && a.presentation.Queue.Count > 0)) {
 		if a.hasPrompt() {
 			a.queueDo("submit")
 		}

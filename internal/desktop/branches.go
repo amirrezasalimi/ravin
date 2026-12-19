@@ -161,7 +161,7 @@ func previousPrompt(events []acp.Event) int {
 }
 
 func (a *app) regenerate(i int) {
-	if a.busy || i < 0 || i >= len(a.messages) {
+	if a.busy || a.tabs[a.current].compact != nil || i < 0 || i >= len(a.messages) {
 		return
 	}
 	if _, ok := a.filterEvent("regenerate", a.messages[i].MessageID); !ok {
@@ -240,7 +240,7 @@ func (a *app) branchAt(i int, edit bool) {
 }
 
 func (a *app) replacePrompt(m acp.Event, skip int, text string) {
-	if a.busy || a.sid == "" || a.resuming != nil || a.disconnected() || text == "" || !a.modelReady() {
+	if a.busy || a.tabs[a.current].compact != nil || a.sid == "" || a.resuming != nil || a.disconnected() || text == "" || !a.modelReady() {
 		return
 	}
 	if p := a.tabs[a.current].pages; p != nil && (!p.loaded || !p.ready) {

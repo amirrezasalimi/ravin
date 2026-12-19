@@ -167,6 +167,8 @@ func (a *app) transcript(c *ui.Context, tab *chatTab, events []acp.Event) {
 	}
 }
 
+type summaryState struct{ open, running bool }
+
 func (a *app) compactionCard(c *ui.Context, tab *chatTab, index int, e acp.Event) {
 	title, color := "Context compacted", ink
 	switch e.Compaction {
@@ -176,7 +178,7 @@ func (a *app) compactionCard(c *ui.Context, tab *chatTab, index int, e acp.Event
 		title, color = "Compaction failed", danger
 	}
 	ui.Column(c).FillWidth().Background(wash).Border(1, edge).Radius(12).Padding(8, 12).Children(func() {
-		if e.Compaction != "completed" || e.Text == "" {
+		if e.Compaction == "failed" || e.Compaction == "completed" && e.Text == "" {
 			ui.Text(c, title).FontSize(13).TextColor(color)
 			if e.Compaction == "failed" && e.Text != "" {
 				contentText(ui.Text(c, e.Text), e.Text).FillWidth().Selectable().FontSize(13).TextColor(ink)
@@ -184,21 +186,38 @@ func (a *app) compactionCard(c *ui.Context, tab *chatTab, index int, e acp.Event
 			return
 		}
 		if tab.summaries == nil {
-			tab.summaries = make(map[string]*bool)
+			tab.summaries = make(map[string]*summaryState)
 		}
 		if tab.summaries[e.MessageID] == nil {
-			tab.summaries[e.MessageID] = new(bool)
+			tab.summaries[e.MessageID] = &summaryState{}
 		}
-		group := ui.CollapsibleBase(c.Key("summary"), tab.summaries[e.MessageID])
+		state := tab.summaries[e.MessageID]
+		running := e.Compaction == "running"
+		if job := tab.compact; running && job != nil && !e.At.Before(job.since) && job.draft.Len() > len(e.Text) {
+			e.Text = job.draft.String()
+		}
+		// Only change the disclosure on status transitions, not on each draft update.
+		if state.running != running {
+			state.running, state.open = running, running
+		}
+		group := ui.CollapsibleBase(c.Key("summary"), &state.open)
 		if group.Trigger.Changed() {
 			tab.list.HoldPlace()
 		}
 		group.Trigger.FillWidth().Height(24).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(title).Children(func() {
-			glyph(c, "next").Size(12, 12).TextColor(muted).Rotate(90 * group.Progress())
+			if running && e.Text == "" {
+				ui.Spinner(c).Size(12, 12).Label(title)
+			} else {
+				glyph(c, "next").Size(12, 12).TextColor(muted).Rotate(90 * group.Progress())
+			}
 			ui.Text(c, title).FontSize(13).TextColor(color)
-			ui.Text(c, "Summary").FontSize(12).TextColor(muted)
+			if e.Compaction == "completed" {
+				ui.Text(c, "Summary").FontSize(12).TextColor(muted)
+			}
 		})
-		group.Panel(func() { a.message(c.Key("body"), index, e, false, false) })
+		if e.Text != "" {
+			group.Panel(func() { a.message(c.Key("body"), index, e, false, false) })
+		}
 	})
 }
 

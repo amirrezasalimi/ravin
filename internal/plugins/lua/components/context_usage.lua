@@ -21,6 +21,7 @@ ravin.component('contextUsage',function(ctx)
   elseif u.size>0 then
     first,second=count(u.size)..' token context window','Waiting for usage'
   end
+  if u.estimated and u.reported then second='Estimate after compaction' end
   local lines={ui.style(ui.text(first),{size=12})}
   if second then table.insert(lines,ui.style(ui.text(second),{size=12,color='faint'})) end
   table.insert(body,ui.style(ui.column(lines),{gap=2}))

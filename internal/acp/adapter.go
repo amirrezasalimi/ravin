@@ -81,10 +81,21 @@ func scriptedProvider(key, command string, spec plugins.Adapter) Provider {
 		}
 	}
 	if slices.Contains(spec.Operations, "compact") {
-		p.Compact = func(ctx context.Context, dir, id string) (time.Time, error) {
+		p.Compact = func(ctx context.Context, dir, id string, delta func(string)) (time.Time, error) {
+			stop := watchCompaction(ctx, command, dir, id, delta)
 			var created int64
 			err := a.call(ctx, dir, "compact", object{"id": id}, &created)
+			if err != nil {
+				stop()
+			}
 			return time.UnixMilli(created), err
+		}
+	}
+	if slices.Contains(spec.Operations, "stopCompact") {
+		p.StopCompact = func(ctx context.Context, dir, id string) (bool, error) {
+			var stopped bool
+			err := a.call(ctx, dir, "stopCompact", object{"id": id}, &stopped)
+			return stopped, err
 		}
 	}
 	if slices.Contains(spec.Operations, "reload") {

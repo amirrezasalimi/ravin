@@ -210,16 +210,24 @@ func (a *app) composer(c *ui.Context) {
 				"send": func(widget) {
 					label := "Send message"
 					editing := a.presentation.Queue.Editing
-					queueing := a.running(a.current) && a.queueMode() != "Off" && a.hasPrompt()
-					stop := a.asking && !queueing && !editing
+					compacting := tab.compact != nil
+					active := a.asking || compacting && acp.Providers[a.key].StopCompact != nil
+					queueing := (compacting || a.running(a.current) && a.queueMode() != "Off") && a.hasPrompt()
+					stop := active && !queueing && !editing
+					stopLabel := "Stop response"
+					if compacting {
+						stopLabel = "Stop compaction"
+					}
 					if editing {
 						label = "Save to queue"
+					} else if queueing && compacting {
+						label = "Queue message"
 					} else if queueing {
 						label = a.queueMode() + " message"
 					} else if stop {
-						label = "Stop response"
+						label = stopLabel
 					}
-					if a.asking && !stop && iconAction(c, "stop", "Stop response", false, 24, 14) {
+					if active && !stop && iconAction(c, "stop", stopLabel, false, 24, 14) {
 						a.stop()
 					}
 					sendable := (!a.busy || editing || queueing) && a.h != nil && !a.disconnected() && a.hasPrompt() && a.turns == nil
@@ -331,6 +339,12 @@ func commandQuery(text string) bool {
 }
 
 func (a *app) stop() {
+	if job := a.tabs[a.current].compact; job != nil {
+		if !job.stopping && (!a.busy || job.until.IsZero()) {
+			a.stopCompaction(job)
+		}
+		return
+	}
 	turn := a.turn
 	if !a.running(a.current) || turn.pending || turn.stopped {
 		return

@@ -72,7 +72,7 @@ func (a *app) finishTurn() {
 	if acp.Providers[a.key].Compact != nil && a.syncLatest == nil {
 		a.scheduleLatest()
 		if q := a.syncLatest; q != nil {
-			q.compactionOnly = a.tabs[a.current].compactUntil.IsZero()
+			q.compactionOnly = a.tabs[a.current].compact == nil
 		}
 	}
 	switch {
@@ -140,8 +140,20 @@ func (a *app) queueEvent(cmd queueCommand) error {
 	if tab.kind != "" || a.sid == "" {
 		return fmt.Errorf("queue needs an active chat")
 	}
+	mode := a.queueMode()
+	if cmd.Op == "compacted" {
+		cmd.Op, mode = "finish", "Queue"
+	}
+	if tab.compact != nil {
+		if cmd.Op == "interrupt" || cmd.Op == "steer" {
+			return nil
+		}
+		if mode != "Pause" {
+			mode = "Queue"
+		}
+	}
 	if cmd.Op == "add" {
-		if a.queueMode() == "Off" {
+		if mode == "Off" {
 			return fmt.Errorf("queue disabled")
 		}
 		var d queueDraft
@@ -159,7 +171,8 @@ func (a *app) queueEvent(cmd queueCommand) error {
 		}
 	}
 	ready := a.h != nil && a.turns == nil && (tab.pages == nil || tab.pages.ready && tab.pages.loaded)
-	if ready && !a.busy && (cmd.Op == "submit" || cmd.Op == "resume" || cmd.Op == "finish") && !a.modelReady() {
+	busy := a.busy || tab.compact != nil
+	if ready && !busy && (cmd.Op == "submit" || cmd.Op == "resume" || cmd.Op == "finish") && !a.modelReady() {
 		ready = false
 	}
 	steer := acp.Providers[a.key].Steer
@@ -169,8 +182,8 @@ func (a *app) queueEvent(cmd queueCommand) error {
 	}
 	event := props{
 		"op": cmd.Op, "value": cmd.Value,
-		"provider": a.key, "session": a.sid, "mode": a.queueMode(), "ready": ready,
-		"busy": a.busy, "asking": a.asking, "canSteer": canSteer,
+		"provider": a.key, "session": a.sid, "mode": mode, "ready": ready,
+		"busy": busy, "asking": a.asking, "canSteer": canSteer,
 		"draft": queueDraft{Text: a.draft, Chips: tab.chips, Start: tab.selectionStart, End: tab.selectionEnd, Files: tab.files.active},
 	}
 	if cmd.ID > 0 {
@@ -257,7 +270,7 @@ func (a *app) queueEvent(cmd queueCommand) error {
 				a.finishTurn()
 			})
 		}()
-	} else if ready && !a.busy {
+	} else if ready && !busy {
 		a.sendPrompt(text, tab.files.resolve(d.Files, text)...)
 	} else {
 		a.queueDo("failed")

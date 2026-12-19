@@ -8,7 +8,7 @@ Ravin is a native desktop client for coding agents built around the [Agent Clien
 
 ![Ravin v0.5.0 with the Workspace menu open, a mock chat about duplicate events, and an inline events.test.ts reference](docs/ravin-v0.5.0.webp)
 
-Use `/compact` in an idle OpenCode chat to summarize context while keeping the transcript visible. Expand **Context compacted** to read OpenCode’s summary when available. Choose **Compact model** in the model picker to set OpenCode’s global summary model.
+Use `/compact` in an idle OpenCode chat to summarize context while keeping the transcript visible. The compact box opens while summarizing and collapses when it finishes; expand **Context compacted** to read OpenCode's summary. New messages wait in the queue until compaction finishes. Stopping compaction pauses the queue. The context meter estimates usage from the summary until the next reply. Choose **Compact model** in the model picker to set OpenCode’s global summary model.
 
 Use **Steer** to send OpenCode a correction before its next model call, or **Queue** to wait until the current task finishes. Press **Esc twice** to stop the focused chat.
 

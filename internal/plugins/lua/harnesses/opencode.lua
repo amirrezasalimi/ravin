@@ -106,6 +106,12 @@ function operations.compact(req,run,json)
   return item.time.created
 end
 
+function operations.stopCompact(req,run,json)
+  local raw,err=run({'api','post',session(req.id)..'/interrupt?resume=false'})
+  assert(raw,err)
+  return json.decode(raw).interrupted==true
+end
+
 -- Connections are in resolver order: the first one is active. Only ask
 -- for public integration metadata, never the stored credential values.
 function operations.quota(req,run,json)
@@ -323,15 +329,25 @@ local function generation(message)
   end
   return usage
 end
+-- Compaction input is the old transcript, not the new context. Until the
+-- next generation, use the summary output as an estimate, never the old turn.
+local function compactUsage(m)
+  local n=(m.tokens or {}).output or 0
+  if n==0 then n=math.ceil(#(m.summary or '')/4) end
+  return {used=n,reported=n>0,estimated=true}
+end
 function operations.usage(req,run,json)
-  local base=session(req.id)..'/message?type=assistant&'
+  local base=session(req.id)..'/message?'
   local messages=get(run,json,base..'order=desc&limit=12')
-  for i,m in ipairs(messages) do
-    local u=generation(m)
+  local seenAssistant=false
+  for _,m in ipairs(messages) do
+    if m.type=='compaction' and m.status=='completed' then return compactUsage(m) end
+    local u=m.type=='assistant' and generation(m)
     if u then
-      if i>1 then u.generation=nil end
+      if seenAssistant then u.generation=nil end
       return u
     end
+    if m.type=='assistant' then seenAssistant=true end
   end
   return {reported=false}
 end
@@ -380,6 +396,7 @@ function operations.history(req,run,json)
     elseif m.type=='compaction' then
       emit('Compaction',m.status=='failed' and (m.error or {}).message or m.summary or '')
       events[#events].compaction=m.status
+      if m.status=='completed' then usage=compactUsage(m) end
     elseif m.type=='assistant' then
       local current=generation(m)
       usage=current or usage

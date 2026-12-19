@@ -236,7 +236,7 @@ func (a *app) content(c *ui.Context) {
 		} else if len(a.messages) > 0 || p != nil && (p.older != "" || len(p.ahead) > 0) {
 			tab := &a.tabs[a.current]
 			a.transcript(c.Key(fmt.Sprint(a.key, ":", tab.key, ":", a.sid)), tab, a.messages)
-			if !tab.compactUntil.IsZero() && (len(a.messages) == 0 || a.messages[len(a.messages)-1].Compaction != "running") {
+			if tab.compact != nil && (len(a.messages) == 0 || a.messages[len(a.messages)-1].Compaction != "running") {
 				ui.Text(c, "Waiting for compaction…").FontSize(12).TextColor(muted)
 			}
 		} else if p != nil && !p.loaded {
