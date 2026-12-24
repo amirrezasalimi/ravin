@@ -77,6 +77,8 @@ func (a *app) connect(key string) {
 				a.update(func() {
 					if a.connection == next {
 						a.receive(e)
+					} else if e.Extension != nil {
+						next.extensionUpdate(e.SessionID, *e.Extension)
 					}
 				})
 			})

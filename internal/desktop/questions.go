@@ -31,6 +31,9 @@ func (s *questionStep) toggle(f acp.Field, value string) {
 
 func (s *questionStep) answer(f acp.Field, out map[string]any) string {
 	text := strings.TrimSpace(s.text)
+	if f.Type == "string" && len(f.Options) == 0 {
+		text = s.text
+	}
 	if len(s.picks) == 0 && text == "" {
 		return "Choose or type an answer"
 	}
@@ -93,7 +96,15 @@ func (s *questionStep) answer(f acp.Field, out map[string]any) string {
 func (a *app) questionPanel(c *ui.Context, form *acp.Form) {
 	panel := ui.Column(c).FillWidth().MarginBottom(6).Radius(20).Border(1, edge).Background(windowBG.Alpha(.55)).Transition(appear)
 	page := ui.Local(panel, "page", func() int { return 0 })
-	steps := ui.Local(panel, "steps", func() []questionStep { return make([]questionStep, len(form.Fields)) })
+	steps := ui.Local(panel, "steps", func() []questionStep {
+		initial := make([]questionStep, len(form.Fields))
+		for j, field := range form.Fields {
+			if field.Type == "string" && len(field.Options) == 0 {
+				initial[j].text, _ = field.Default.(string)
+			}
+		}
+		return initial
+	})
 	i := *page
 	f, s := form.Fields[i], &(*steps)[i]
 	last := i == len(form.Fields)-1
@@ -137,7 +148,13 @@ func (a *app) questionPanel(c *ui.Context, form *acp.Form) {
 				if f.Custom == nil && len(f.Options) > 0 {
 					return
 				}
-				input := w.style(ui.TextInput(c.Key("answer:"+f.Key), &s.text).FillWidth().Label("Your answer").Placeholder(w.Text).PlaceholderColor(muted).FontSize(13).TextColor(ink).Background(clear).Border(0, clear).FocusRing(false))
+				var input ui.Element
+				if f.Type == "string" && len(f.Options) == 0 && (f.Default != nil || acp.Providers[a.key].Extensions != nil) {
+					input = ui.TextArea(c.Key("answer:"+f.Key), &s.text).Lines(2, 7)
+				} else {
+					input = ui.TextInput(c.Key("answer:"+f.Key), &s.text)
+				}
+				input = w.style(input.FillWidth().Label("Your answer").Placeholder(w.Text).PlaceholderColor(muted).FontSize(13).TextColor(ink).Background(clear).Border(0, clear).FocusRing(false))
 				if len(f.Options) == 0 {
 					input.AutoFocus()
 				}

@@ -72,6 +72,10 @@ func (t *chatTab) withContext(text string) string {
 func (a *app) composer(c *ui.Context) {
 	ui.Column(c).MarginX(12).Gap(8).Children(func() {
 		tab := &a.tabs[a.current]
+		a.extensionPanel(c.Key("extension-panel"))
+		if a.dialogOpen() {
+			return
+		}
 		if a.presentation.Queue.Count > 0 {
 			a.component(c, "messageQueue", nil, nil)
 		}
@@ -199,6 +203,14 @@ func (a *app) composer(c *ui.Context) {
 					}
 					if input.Changed() && commandQuery(a.draft) && a.sid == "" && a.h != nil && !a.busy && a.harnessCommand(a.draft) == nil {
 						a.startSession(false)
+					}
+				},
+				"interactive": func(widget) {
+					if acp.Providers[a.key].Extensions != nil && !a.passiveChat && iconAction(c.Key("interactive"), a.lua.Adapters[a.key].Icon, "Installed extensions and commands", false, 28, 17) {
+						a.piDirectory.showLocal = true
+						a.section = "Extensions"
+						a.preferences = true
+						a.scanExtensions()
 					}
 				},
 				"voice": func(widget) {

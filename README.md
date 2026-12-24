@@ -4,7 +4,7 @@
   Ravin
 </h1>
 
-Ravin is a native desktop client for coding agents built around the [Agent Client Protocol (ACP)](https://agentclientprotocol.com/). [OpenCode](https://opencode.ai) is the first supported agent.
+Ravin is a native desktop client for coding agents built around the [Agent Client Protocol (ACP)](https://agentclientprotocol.com/). Choose [OpenCode](https://opencode.ai) (default) or [Pi-Bolt](https://github.com/opensec-git/Pi-Bolt).
 
 ![Ravin v0.5.0 with the Workspace menu open, a mock chat about duplicate events, and an inline events.test.ts reference](docs/ravin-v0.5.0.webp)
 
@@ -53,9 +53,35 @@ For a small Zeron-compatible example, try [Hello fence](examples/hello-fence). I
 
 ## Install
 
-### 1. Set up OpenCode
+### 1. Set up an agent
 
-Ravin uses the **OpenCode CLI** to run your chats. If you already use OpenCode in your terminal and have connected a provider, skip to step 2.
+**Extensions → Installed** lists global Pi-Bolt packages and standalone scripts in the Pi agent's `extensions` directory. Command names and UI features are source hints, not proof of activation. Select a command advertised by your current Pi-Bolt session to put it into an empty draft without sending it.
+
+In Pi-Bolt chat, type `/` to discover commands or use the Pi icon to see installed extensions. Ravin passes a temporary adapter to the existing ACP process. Its native MyGo panel shows statuses, widgets, suggested drafts, headers, footers and interactive overlays. Drafts require confirmation. Custom dialogs accept navigation keys and text through a separate input channel, not chat prompts. Focus the dialog input for Ctrl-letter shortcuts. Pi components render offscreen with the available chat width; MyGo displays their colors and formatting. No shell or second session is opened. Extensions that access raw terminal devices directly rather than Pi's component API may not work. Installed packages are not modified.
+
+Custom dialogs temporarily replace the composer. Ravin translates recognizable progress bars, label/value pairs, selections and shortcut hints into native controls. Choose **Keyboard** for text entry and extra keys. Components that supply only drawn text may not expose every action as a button. With a compatible `pi-mcp-adapter`, `/mcp-adapter` also provides structured server data for search, tool switches and server actions. The adapter still handles changes and sign-in.
+
+Open **Shortcuts** above the composer to see and run registered Pi extension actions in the current session. Supported Ctrl/Alt combinations and function keys also work directly in chat. Plain typing and Command shortcuts remain reserved for Ravin. Shortcut discovery depends on Pi-Bolt’s `ExtensionRunner` API, verified with 1.6.0.
+
+For registry packages, the Install popover offers npm, Bun and pnpm when available. The choice applies to that install only. Ravin uses a separate npm cache so it does not need elevated access to an existing cache.
+
+Choose **Uninstall** in Marketplace or Installed and confirm the package name to remove a global registry or GitHub package from Pi and Pi-Bolt. Standalone local scripts are not removed.
+
+**Settings → Extensions** explores Pi and Pi-Bolt extensions from [Pi.dev](https://pi.dev/packages?type=extension) (including an Official only filter) and [Awesome Pi](https://github.com/shaftoe/awesome-pi-coding-agent). Search Pi.dev online or filter the Awesome Pi index cached locally for 30 minutes. Refresh bypasses the cache. Monthly downloads and GitHub stars are separate metrics. Review the source before confirming a global install through Pi-Bolt. npm packages and GitHub repository roots support direct installation; other links require manual setup. Start a new session to load extensions.
+
+Marketplace results are paged ten at a time. **Most installed** ranks skills by skills.sh install counts (up to 200 search matches). **GitHub stars** searches repositories tagged `mcp-server` for manual setup, separately from the official MCP Registry, which does not report installs.
+
+The **Marketplace** tabs query the official MCP Registry and skills.sh live. Press Enter or Search to send a query to the directory. Review HTTPS server definitions or GitHub-hosted SKILL.md files before installing. Skill imports include only the Markdown file, not scripts or supporting files. Use the source links for full bundles or custom server setup. Registry listings are not endorsements.
+
+In **Settings → MCP** or **Skills**, select OpenCode or Pi-Bolt and choose Global or Project (the current directory). Add a server from its JSON definition or install a single-file skill by pasting `SKILL.md`. Use the switches to disable and restore entries. Disabling a skill moves its bundle to the sibling `skills.ravin-disabled` directory. Shared skills affect other agents too. Uninstall removes a server definition or moves a skill to Trash after confirmation. Provider sign-in stays in the provider CLI.
+
+Open **Settings → Providers** or the **ACP providers** popover at the top right to install, update or switch agents. Ravin checks installed versions against npm on launch and when you click refresh. Install uses Homebrew when available, otherwise npm. If neither is available, use the linked setup guide. Hover over Install or Update to see the command. Nothing is installed automatically.
+
+**Pi-Bolt** — [install the CLI](https://github.com/opensec-git/Pi-Bolt#install), run `pi-bolt` and use `/login` to configure a model. Make sure `pi-bolt` is on your `PATH`, then skip to step 2. In Ravin choose **Settings → Providers → Pi-Bolt** or launch `ravin -agent pi-bolt`. No separate ACP bridge or OpenCode installation is required. See [Pi-Bolt setup](docs/guide.md#pi-bolt).
+
+#### OpenCode (default)
+
+If you already use OpenCode in your terminal and have connected a provider, skip to step 2.
 
 **macOS** — open Terminal and run this with [Homebrew](https://brew.sh/):
 

@@ -23,6 +23,9 @@ type app struct {
 	panelActions     map[string][]string
 	terminalActions  map[string][]string
 	updates          updateState
+	providers        providerManager
+	resources        resourceSettingsState
+	piDirectory      extensionDirectory
 	windowControls   func(*ui.Context)
 	quota            *quotaState
 	syncLatest       *latestCheck
@@ -70,6 +73,7 @@ type app struct {
 
 // Each harness owns its own tabs and live session state.
 type connection struct {
+	extensionCards  map[string]*extensionCard
 	closedDrafts    map[string]*savedDraft
 	lastDraft       string
 	lastChips       []draftChip
@@ -177,6 +181,14 @@ func (a *app) reload(s *plugins.Runtime, err error) {
 }
 
 func (a *app) receive(e acp.Event) {
+	if e.Extension != nil {
+		a.extensionUpdate(e.SessionID, *e.Extension)
+		return
+	}
+	if e.Role == "Notice" {
+		a.notice, a.noticeUntil = e.Text, time.Now().Add(6*time.Second)
+		return
+	}
 	if info := e.SessionInfo; info != nil {
 		a.updateSessionInfo(*info)
 		return
@@ -277,6 +289,15 @@ func (a *app) receive(e acp.Event) {
 	}
 	a.hook(strings.ToLower(e.Role), e.Text)
 	n := len(messages)
+	if e.Compaction != "" && e.Compaction != "running" {
+		for i := n - 1; i >= 0; i-- {
+			if messages[i].Compaction == "running" && messages[i].MessageID == e.MessageID {
+				e.At = messages[i].At
+				messages[i] = e
+				return
+			}
+		}
+	}
 	if n > 0 && e.Role != "Tool" && messages[n-1].Role == e.Role && messages[n-1].MessageID == e.MessageID && (e.Role != "You" || e.MessageID != "") {
 		messages[n-1].Text += e.Text
 		return

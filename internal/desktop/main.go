@@ -101,8 +101,9 @@ func Run() {
 			log.Fatalf("not a directory: %s", cwd)
 		}
 	}
-	// The child starts without terminal handles and with Ravin as its parent.
-	if term.IsTerminal(os.Stdin.Fd()) || term.IsTerminal(os.Stdout.Fd()) || term.IsTerminal(os.Stderr.Fd()) || shellParent() {
+	// Keep the process supervised by mygo dev alive for reloads and diagnostics.
+	// Only standalone terminal launches should detach.
+	if !mygo.IsDev() && (term.IsTerminal(os.Stdin.Fd()) || term.IsTerminal(os.Stdout.Fd()) || term.IsTerminal(os.Stderr.Fd()) || shellParent()) {
 		exe, err := os.Executable()
 		if err != nil {
 			log.Fatal(err)
@@ -114,6 +115,9 @@ func Run() {
 		}
 		cmd.Process.Release()
 		return
+	}
+	if mygo.IsDev() && !desktopAvailable() {
+		log.Fatal("Ravin Dev cannot access the macOS desktop. Run mygo dev . from Terminal.app in your logged-in desktop session, outside SSH or tmux.")
 	}
 	s, err := plugins.New()
 	if err != nil {
@@ -177,6 +181,7 @@ func Run() {
 		}
 		a.update = w.Update
 		a.watchReleases()
+		a.checkProviders()
 		var confirming, discard bool
 		w.OnClose(func(e *mygo.CloseEvent) {
 			if a.updates.installing {

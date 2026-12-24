@@ -4,7 +4,7 @@ local native=ui.native
 ravin.component('toolbar',function()
   return ui.group({
     native('sidebar'),native('navigation'),native('menu'),native('tabs'),
-    native('extensions'),native('actions'),native('files')
+    native('extensions'),native('actions'),native('providers'),native('files')
   })
 end)
 

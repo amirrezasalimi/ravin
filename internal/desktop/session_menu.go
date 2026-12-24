@@ -221,6 +221,8 @@ func (a *app) sessionMenu(c *ui.Context, m *ui.Menu, id string, data props, item
 		if m.Item(label).Icon(menuIcon(icon)).Disabled(a.busy).Chosen() {
 			a.changeSessions(op, ids, "")
 		}
+	}
+	if manage || a.caps.Delete && a.h != nil {
 		if m.Item("Delete").Icon(menuIcon("trash-bin-minimalistic")).Danger().Disabled(a.busy).Chosen() {
 			a.askDelete(ids)
 		}
@@ -283,6 +285,12 @@ func (a *app) sleepSessions(ids []string, until time.Time) {
 
 func (a *app) askDelete(ids []string) {
 	manage, dir := acp.Providers[a.key].Manage, a.cwd
+	if manage == nil {
+		if a.caps.Delete && a.h != nil {
+			a.dialog, a.targets, a.children = "Delete", ids, nil
+		}
+		return
+	}
 	children := map[string][]string{}
 	a.taskThen(func() error {
 		for _, id := range ids {
@@ -371,7 +379,8 @@ func (a *app) sessionDialog(c *ui.Context) {
 
 func (a *app) changeSessions(op string, ids []string, value string) {
 	manage, dir := acp.Providers[a.key].Manage, a.cwd
-	if a.busy || manage == nil {
+	h := a.h
+	if a.busy || manage == nil && (op != "delete" || !a.caps.Delete || h == nil) {
 		return
 	}
 	children := a.children
@@ -391,8 +400,12 @@ func (a *app) changeSessions(op string, ids []string, value string) {
 			if removed[id] {
 				continue
 			}
-			if _, err := manage(a.ctx, dir, op, id, value); err != nil {
-				failure = err
+			if manage == nil {
+				failure = h.Delete(id)
+			} else {
+				_, failure = manage(a.ctx, dir, op, id, value)
+			}
+			if failure != nil {
 				break
 			}
 			done := []string{id}

@@ -24,6 +24,9 @@ ravin.component('contextUsage',function(ctx)
   if u.estimated and u.reported then second='Estimate after compaction' end
   local lines={ui.style(ui.text(first),{size=12})}
   if second then table.insert(lines,ui.style(ui.text(second),{size=12,color='faint'})) end
+  if type(u.cost)=='table' and u.cost.Currency~='' then
+    table.insert(lines,ui.style(ui.text(string.format('Session cost: %.4f %s',u.cost.Amount,u.cost.Currency)),{size=12,color='faint'}))
+  end
   table.insert(body,ui.style(ui.column(lines),{gap=2}))
   return ui.group({
     ui.style(ui.row(heading),{full=true,height=24,padX=8,wrap=false}),

@@ -1,6 +1,12 @@
 # Ravin guide
 
-Ravin connects to coding agents through the Agent Client Protocol (ACP). OpenCode is the first supported agent. The available controls depend on the capabilities of the selected agent and its adapter.
+Ravin connects to OpenCode and Pi-Bolt through the Agent Client Protocol (ACP). The available controls depend on the capabilities of the selected agent and its adapter.
+
+### Pi-Bolt
+
+Install [Pi-Bolt](https://github.com/opensec-git/Pi-Bolt#install) and configure a model in the terminal with `pi-bolt` and `/login`. For projects with local extensions or settings, review trust in the terminal first. Ravin launches `pi-bolt --acp` without automatically approving projects. Select **Settings → Providers → Pi-Bolt** or start `./build/ravin -agent pi-bolt`.
+
+Pi-Bolt owns credentials, sessions, skills and MCP configuration. Open the picker to start a session and discover modes, models and thinking levels. Use `/name` to rename a chat, `/compact` to summarize it or `/reload` to refresh resources when advertised. Hover over context usage for reported cost. History uses ACP replay; forks apply to the whole session. Delete is available when advertised. OpenCode-specific account management, archives, message-level forks and steering are not Pi-Bolt controls.
 
 ## Tabs
 

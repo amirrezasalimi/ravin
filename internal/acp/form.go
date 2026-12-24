@@ -20,6 +20,7 @@ type FormOption struct {
 }
 
 type Field struct {
+	Default                                  any
 	Key                                      string `json:"-"`
 	Required                                 bool   `json:"-"`
 	Custom                                   *Field `json:"-"`

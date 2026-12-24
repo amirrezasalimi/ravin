@@ -3,7 +3,6 @@ package desktop
 import (
 	"encoding/json"
 	"fmt"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,7 +13,6 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"ravin/internal/acp"
 	"ravin/internal/background"
 	"ravin/internal/plugins"
 	"ravin/internal/terminal"
@@ -184,15 +182,17 @@ func setting(c *ui.Context, title, desc string, fn func()) {
 }
 
 func (a *app) settingsView(c *ui.Context) {
-	ui.Scroll(c.Key(a.section)).Fill().MaxWidth(640).PaddingY(9).Gap(16).Children(func() {
-		a.component(c, "settings", props{"section": a.section}, parts{
-			"extensions": func(widget) { a.panel(c, "settings") },
-			"themeSearch": func(widget) {
-				ui.Text(c, "Colours for Ravin. Your theme is worn with any template.").TextColor(muted).PaddingX(16)
-				a.themeTabs(c)
-				ui.TextInput(c, &a.themeFilter).Placeholder("Search themes").FillWidth()
-			},
-			"controls": func(widget) { a.settingsControls(c) },
+	ui.Scroll(c.Key(a.section)).Fill().AlignItems(ui.Center).Padding(12, 12, 32).Children(func() {
+		ui.Column(c).FillWidth().MaxWidth(640).Gap(16).Children(func() {
+			a.component(c, "settings", props{"section": a.section}, parts{
+				"extensions": func(widget) { a.panel(c, "settings") },
+				"themeSearch": func(widget) {
+					ui.Text(c, "Colours for Ravin. Your theme is worn with any template.").TextColor(muted).PaddingX(16)
+					a.themeTabs(c)
+					ui.TextInput(c, &a.themeFilter).Placeholder("Search themes").FillWidth()
+				},
+				"controls": func(widget) { a.settingsControls(c) },
+			})
 		})
 	})
 }
@@ -262,29 +262,14 @@ func (a *app) nativeSection(c *ui.Context) {
 			})
 		}
 	case "Providers":
-		for _, key := range slices.Sorted(maps.Keys(acp.Providers)) {
-			status := "ACP agent"
-			if key == a.key && a.h != nil {
-				status = fmt.Sprintf("Active · %d sessions in this view", len(a.sessions))
-			}
-			setting(c.Key(key), acp.Providers[key].Name, status, func() {
-				label := "Connect"
-				if a.connections[key] != nil {
-					label = "Select"
-					if key == a.key {
-						label = "Refresh"
-					}
-				}
-				if chip(c, label).Disabled(a.busy).Clicked() {
-					a.connect(key)
-				}
-			})
-		}
+		a.providerList(c, false)
 		if a.problem != "" {
 			ui.Text(c, a.problem).TextColor(danger).FillWidth().Padding(12)
 		}
-	case "MCP":
-		setting(c, "Managed by "+a.name, "This workspace uses the agent’s configured MCP servers and skills.", nil)
+	case "MCP", "Skills":
+		a.resourceSettings(c)
+	case "Extensions":
+		a.extensionSettings(c)
 	case "Plugins":
 		if a.proposal != nil {
 			a.proposalView(c.Key("proposal:"+a.proposal.ID), a.proposal)

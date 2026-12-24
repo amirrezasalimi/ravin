@@ -9,26 +9,32 @@ import (
 )
 
 type Provider struct {
-	SessionAccess   func(ctx context.Context, dir, id, current, next string) (string, error)
-	InstallQuota    func() error
-	Quota           func(context.Context, string, string) (Quota, error)
-	ActivateAccount func(context.Context, string, string, string) error
-	AuthFailure     func(context.Context, string, string, time.Time) string
-	RenameAccount   func(context.Context, string, string, string) error
-	CompactModel    func(*string) (string, error)
-	Compact         func(context.Context, string, string, func(string)) (time.Time, error)
-	StopCompact     func(context.Context, string, string) (bool, error)
-	canSteer        func(context.Context, string) bool
-	Steer           func(ctx context.Context, dir, sessionID, text string) (messageID string, err error)
-	Reload          func(context.Context, string) error
-	Manage          func(context.Context, string, string, string, string) ([]Session, error)
-	MCPServers      []MCPServer
-	Name, command   string
-	args            []string
-	Edit            func(context.Context, string) Editor
-	Models          func(context.Context, string) ([]Choice, error)
-	History         func(context.Context, string, string, string) (Page, error)
-	Usage           func(context.Context, string, string) (Usage, error)
+	piUI             bool
+	Extensions       func(context.Context) ([]LocalExtension, error)
+	InstallExtension func(context.Context, string, string) error
+	RemoveExtension  func(context.Context, string) error
+	Resources        ResourceConfig
+	Package          Package
+	SessionAccess    func(ctx context.Context, dir, id, current, next string) (string, error)
+	InstallQuota     func() error
+	Quota            func(context.Context, string, string) (Quota, error)
+	ActivateAccount  func(context.Context, string, string, string) error
+	AuthFailure      func(context.Context, string, string, time.Time) string
+	RenameAccount    func(context.Context, string, string, string) error
+	CompactModel     func(*string) (string, error)
+	Compact          func(context.Context, string, string, func(string)) (time.Time, error)
+	StopCompact      func(context.Context, string, string) (bool, error)
+	canSteer         func(context.Context, string) bool
+	Steer            func(ctx context.Context, dir, sessionID, text string) (messageID string, err error)
+	Reload           func(context.Context, string) error
+	Manage           func(context.Context, string, string, string, string) ([]Session, error)
+	MCPServers       []MCPServer
+	Name, command    string
+	args             []string
+	Edit             func(context.Context, string) Editor
+	Models           func(context.Context, string) ([]Choice, error)
+	History          func(context.Context, string, string, string) (Page, error)
+	Usage            func(context.Context, string, string) (Usage, error)
 }
 
 type Quota struct {
@@ -58,12 +64,23 @@ const Default = "opencode"
 var Providers = map[string]Provider{}
 
 func Register(runtime *plugins.Runtime) error {
-	for key, command := range map[string]string{Default: "opencode"} {
+	for key, pkg := range map[string]Package{
+		Default:   {"opencode", "@opencode/cli", "anomalyco/tap/opencode-v2", "upgrade", "https://opencode.ai/docs/"},
+		"pi-bolt": {"pi-bolt", "pi-bolt", "opensec-git/tap/pi-bolt", "update", "https://github.com/opensec-git/Pi-Bolt#install"},
+	} {
 		spec, ok := runtime.Adapters[key]
 		if !ok || spec.Name == "" {
 			return fmt.Errorf("missing bundled adapter %q", key)
 		}
-		p := scriptedProvider(key, command, spec)
+		p := scriptedProvider(key, pkg.command, spec)
+		p.Package = pkg
+		if key == "pi-bolt" {
+			p.InstallExtension = pkg.installPiExtension
+			p.RemoveExtension = pkg.removePiExtension
+			p.Extensions = pkg.piExtensions
+			p.piUI = true
+		}
+		p.Resources = resourceConfigs[key]
 		if key == Default && p.Compact != nil {
 			p.CompactModel = openCodeCompactModel
 			p.InstallQuota = InstallQuotaPlugin
@@ -84,13 +101,18 @@ type Generation struct {
 	Turn         bool  `json:"turn,omitempty"`
 }
 type Usage struct {
+	Cost       *Cost
 	Generation *Generation
 	Used, Size int64
 	Model      string
 	Reported   bool
 	Estimated  bool
 }
-type Capabilities struct{ List, Load, Fork, Resume, Image, EmbeddedContext, Steer bool }
+type Cost struct {
+	Amount   float64
+	Currency string
+}
+type Capabilities struct{ List, Load, Fork, Resume, Delete, Image, EmbeddedContext, Steer bool }
 type Turn struct{ ID, Text string }
 type Editor interface {
 	Turns(sessionID string) ([]Turn, error)
@@ -105,6 +127,7 @@ type Command struct {
 	Input             *struct{ Hint string }
 }
 type Event struct {
+	Extension    *ExtensionUpdate
 	SessionInfo  *Session
 	Form         *Form
 	FailedPrompt bool
@@ -131,6 +154,7 @@ type Harness interface {
 	Load(id, cwd string) ([]Event, error)
 	Resume(id, cwd string) error
 	Fork(id, cwd string) (string, error)
+	Delete(id string) error
 	Prompt(string, string, []Attachment) (Generation, error)
 	Cancel(string) error
 	Close()

@@ -10,6 +10,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"ravin/internal/acp"
+
 	"github.com/egoist/mygo/ui"
 )
 
@@ -206,10 +208,15 @@ func (a *app) slashItems(standalone bool, add func(completion)) {
 	local("new", "start a new conversation", a.newTab)
 	local("resume", "search and open conversations", func() { a.hidden, a.searching, a.filter = false, true, "" })
 	local("settings", "open settings", func() { a.preferences = true })
+	if acp.Providers[a.key].Extensions != nil {
+		local("extensions", "browse extensions", func() { a.section = "Extensions"; a.preferences = true })
+	}
 	if a.sid != "" {
 		local("files", "open project files", func() { a.openDocument("right", a.cwd) })
 		local("terminal", "open a terminal", func() { _ = a.showDock(terminalDock, "right") })
-		local("rename", "rename this conversation", func() { a.hidden, a.filter, a.sidebarReveal = false, "", a.sid; a.beginRename(a.sid) })
+		if acp.Providers[a.key].Manage != nil {
+			local("rename", "rename this conversation", func() { a.hidden, a.filter, a.sidebarReveal = false, "", a.sid; a.beginRename(a.sid) })
+		}
 		local("stop", "stop the active run", a.stop)
 	}
 }

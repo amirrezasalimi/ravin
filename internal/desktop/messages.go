@@ -46,7 +46,7 @@ func (l *transcriptLayout) index(events []acp.Event, compact bool) []messageSpan
 func (a *app) transcript(c *ui.Context, tab *chatTab, events []acp.Event) {
 	rows := tab.layout.index(events, a.opts.Compact)
 	last := len(events) - 1
-	if a.asking && (last < 0 || events[last].Role == "You" || a.opts.Compact && events[last].Role != "Agent") {
+	if a.asking && !a.dialogOpen() && (last < 0 || events[last].Role == "You" || a.opts.Compact && events[last].Role != "Agent") {
 		rows = append(rows, messageSpan{len(events), len(events)})
 	}
 	if tab.list == nil {
@@ -176,9 +176,11 @@ func (a *app) compactionCard(c *ui.Context, tab *chatTab, index int, e acp.Event
 		title, color = "Compacting context…", muted
 	case "failed":
 		title, color = "Compaction failed", danger
+	case "cancelled":
+		title, color = "Compaction cancelled", muted
 	}
 	ui.Column(c).FillWidth().Background(wash).Border(1, edge).Radius(12).Padding(8, 12).Children(func() {
-		if e.Compaction == "failed" || e.Compaction == "completed" && e.Text == "" {
+		if e.Compaction == "failed" || e.Compaction == "cancelled" || e.Compaction == "completed" && e.Text == "" {
 			ui.Text(c, title).FontSize(13).TextColor(color)
 			if e.Compaction == "failed" && e.Text != "" {
 				contentText(ui.Text(c, e.Text), e.Text).FillWidth().Selectable().FontSize(13).TextColor(ink)

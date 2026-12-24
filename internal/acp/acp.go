@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -28,6 +29,8 @@ type MCPServer struct {
 	Env     []EnvVar `json:"env"`
 }
 type acp struct {
+	piKeys  chan []string
+	cleanup func()
 	servers []MCPServer
 	cmd     *exec.Cmd
 	input   io.WriteCloser
@@ -61,24 +64,62 @@ func (spec Provider) Connect(ctx context.Context, cwd string, emit func(Event)) 
 	if err != nil {
 		return nil, err
 	}
+	var cleanup func()
+	var keyWriter *os.File
+	if spec.piUI {
+		cleanup, err = attachPiBridge(cmd, emit)
+		if err != nil {
+			return nil, err
+		}
+		cmd.WaitDelay = time.Second
+		reader, writer, e := os.Pipe()
+		if e != nil {
+			cleanup()
+			return nil, e
+		}
+		defer reader.Close()
+		cmd.ExtraFiles = append(cmd.ExtraFiles, reader)
+		keyWriter = writer
+		remove := cleanup
+		cleanup = func() { writer.Close(); remove() }
+	}
 	if err = cmd.Start(); err != nil {
+		if cleanup != nil {
+			cleanup()
+		}
 		return nil, err
 	}
-	a := &acp{cmd: cmd, input: in, output: bufio.NewScanner(out), emit: emit}
+	a := &acp{cmd: cmd, input: in, output: bufio.NewScanner(out), emit: emit, cleanup: cleanup}
 	a.servers = append([]MCPServer{}, spec.MCPServers...)
 	a.output.Buffer(nil, 32<<20)
 	a.pending = make(map[string]*pendingCall)
 	a.streams = make(map[string]*pendingCall)
 	a.done = make(chan struct{})
+	if keyWriter != nil {
+		a.piKeys = make(chan []string, 32)
+		go func() {
+			enc := json.NewEncoder(keyWriter)
+			for {
+				select {
+				case <-a.done:
+					return
+				case input := <-a.piKeys:
+					if enc.Encode(input) != nil {
+						return
+					}
+				}
+			}
+		}()
+	}
 	go a.readLoop()
 	var init struct {
 		AgentCapabilities struct {
 			LoadSession         bool
 			PromptCapabilities  struct{ Image, EmbeddedContext bool }
-			SessionCapabilities struct{ List, Fork, Resume *struct{} }
+			SessionCapabilities struct{ List, Fork, Resume, Delete *struct{} }
 		}
 	}
-	clientCaps := object{"elicitation": object{"form": object{}}}
+	clientCaps := object{"elicitation": object{"form": object{}}, "session": object{"compaction": object{}, "notices": object{}}}
 	if err = a.call("initialize", object{"protocolVersion": 1, "clientCapabilities": clientCaps, "clientInfo": object{"name": "ravin", "version": "0.1"}}, &init); err != nil {
 		a.Close()
 		return nil, err
@@ -86,6 +127,7 @@ func (spec Provider) Connect(ctx context.Context, cwd string, emit func(Event)) 
 	c := init.AgentCapabilities
 	a.caps = Capabilities{List: c.SessionCapabilities.List != nil, Load: c.LoadSession, Fork: c.SessionCapabilities.Fork != nil, Resume: c.SessionCapabilities.Resume != nil}
 	a.caps.Image = c.PromptCapabilities.Image
+	a.caps.Delete = c.SessionCapabilities.Delete != nil
 	a.caps.EmbeddedContext = c.PromptCapabilities.EmbeddedContext
 	if spec.canSteer != nil {
 		a.caps.Steer = spec.canSteer(ctx, cwd)
@@ -104,6 +146,9 @@ func (a *acp) Close() {
 		a.cmd.Process.Kill()
 		a.input.Close()
 		a.cmd.Wait()
+		if a.cleanup != nil {
+			a.cleanup()
+		}
 	})
 }
 
@@ -144,6 +189,10 @@ func (a *acp) List(cwd string) ([]Session, error) {
 func (a *acp) New(cwd string) (string, error) { return a.create("session/new", "", cwd) }
 
 func (a *acp) Fork(id, cwd string) (string, error) { return a.create("session/fork", id, cwd) }
+
+func (a *acp) Delete(id string) error {
+	return a.call("session/delete", object{"sessionId": id}, nil)
+}
 
 func (a *acp) Resume(id, cwd string) error {
 	var result configuration
@@ -275,6 +324,21 @@ func (a *acp) request(method string, p object, result any, emit func(Event)) (er
 			var c struct{ Text string }
 			json.Unmarshal(u.Content, &c)
 			switch u.SessionUpdate {
+			case "compaction_update":
+				e := Event{SessionID: id, Role: "Compaction", MessageID: u.CompactionID, Compaction: u.Status}
+				switch u.Status {
+				case "in_progress":
+					e.Compaction = "running"
+				case "completed":
+					for _, block := range u.Summary {
+						e.Text += block.Text
+					}
+				case "failed", "cancelled":
+					e.Text = u.Error
+				default:
+					continue
+				}
+				emit(e)
 			case "user_message_chunk":
 				emit(Event{SessionID: id, Role: "You", Text: c.Text, MessageID: u.MessageID})
 			case "agent_message_chunk":
@@ -308,7 +372,16 @@ func (a *acp) request(method string, p object, result any, emit func(Event)) (er
 			w.signal(w.pause)
 			requestID := m.ID
 			t := m.Params.ToolCall
-			a.emit(Event{SessionID: id, Role: "Permission", Text: t.Title + "\n" + string(t.RawInput), Options: m.Params.Options, Answer: func(selected string) {
+			detail := string(t.RawInput)
+			if detail == "null" || detail == "{}" {
+				detail = ""
+			}
+			for _, block := range t.Content {
+				if block.Content.Type == "text" {
+					detail = strings.TrimSpace(detail + "\n" + block.Content.Text)
+				}
+			}
+			a.emit(Event{SessionID: id, Role: "Permission", Text: t.Title + "\n" + detail, Options: m.Params.Options, Answer: func(selected string) {
 				outcome := object{"outcome": "cancelled"}
 				if selected != "" {
 					outcome = object{"outcome": "selected", "optionId": selected}
@@ -345,12 +418,16 @@ type packet struct {
 		SessionID                 string
 		Options                   []Option
 		ToolCall                  struct {
+			Content  []struct{ Content struct{ Type, Text string } }
 			Title    string
 			RawInput json.RawMessage
 		}
 		Update struct {
-			MessageID  string
-			Used, Size int64
+			MessageID                        string
+			Used, Size                       int64
+			Cost                             *Cost
+			CompactionID, Error, Description string
+			Summary                          []struct{ Text string }
 			configuration
 			AvailableCommands []Command
 			SessionUpdate     string
@@ -428,12 +505,15 @@ func (a *acp) readLoop() {
 			}
 			u := m.Params.Update
 			switch u.SessionUpdate {
+			case "notice":
+				a.emit(Event{SessionID: m.Params.SessionID, Role: "Notice", Text: strings.TrimSpace(u.Title + "\n" + u.Description)})
+				continue
 			case "session_info_update":
 				id := m.Params.SessionID
 				a.emit(Event{SessionID: id, SessionInfo: &Session{SessionID: id, Title: u.Title, UpdatedAt: u.UpdatedAt}})
 				continue
 			case "usage_update":
-				a.emit(Event{SessionID: m.Params.SessionID, Usage: &Usage{Used: u.Used, Size: u.Size, Reported: true}})
+				a.emit(Event{SessionID: m.Params.SessionID, Usage: &Usage{Used: u.Used, Size: u.Size, Cost: u.Cost, Reported: true}})
 				continue
 			case "available_commands_update":
 				a.emit(Event{SessionID: m.Params.SessionID, Commands: append([]Command{}, u.AvailableCommands...)})
@@ -441,7 +521,7 @@ func (a *acp) readLoop() {
 			case "config_option_update":
 				a.publish(m.Params.SessionID, u.configuration)
 				continue
-			case "user_message_chunk", "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update":
+			case "user_message_chunk", "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "compaction_update":
 				// Forward transcript events to the active prompt or replay.
 			default:
 				continue

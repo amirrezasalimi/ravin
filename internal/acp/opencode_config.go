@@ -103,7 +103,7 @@ func writeOpenCodeConfig(path string, old []byte, missing bool, doc hujson.Value
 	}
 	now, err := os.ReadFile(path)
 	if missing && !errors.Is(err, os.ErrNotExist) || !missing && (err != nil || !bytes.Equal(old, now)) {
-		return fmt.Errorf("OpenCode config changed; try again")
+		return fmt.Errorf("%s changed; refresh and try again", path)
 	}
 	return os.Rename(tmp.Name(), path)
 }

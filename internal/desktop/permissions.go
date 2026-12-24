@@ -246,6 +246,37 @@ func (a *app) approval(c *ui.Context, p acp.Event) {
 			ui.Scroll(c.Key(p.Text)).FillWidth().MaxHeight(150).Padding(9).Background(wash).Radius(9).Children(func() { ui.Text(c, detail).FillWidth().FontSize(12).TextColor(ink).Selectable() })
 		}
 		opts := slices.Clone(p.Options)
+		if acp.Providers[a.key].Extensions != nil && len(opts) > 0 {
+			answer := func(id string) {
+				if !a.passiveChat {
+					a.permissions = a.permissions[1:]
+					go p.Answer(id)
+				}
+			}
+			ui.Scroll(c.Key("choices:" + p.Text)).FillWidth().MaxHeight(210).Children(func() {
+				ui.Column(c).FillWidth().Gap(4).Children(func() {
+					for _, o := range opts {
+						label := o.Name
+						if label == "" {
+							label = o.OptionID
+						}
+						row := ui.Row(c.Key(o.OptionID)).FillWidth().Padding(9, 12).Radius(9).Background(wash).Focusable().Label(label).Cursor(ui.CursorPointer)
+						if row.Hovered() || row.FocusVisible() {
+							row.Background(c.Theme().Accent.Alpha(.14))
+						}
+						row.Children(func() { ui.Text(c, label).FillWidth().FontSize(13).TextColor(ink) })
+						if row.Clicked() {
+							answer(o.OptionID)
+							return
+						}
+					}
+				})
+			})
+			if flat(c.Key("dismiss"), "Dismiss").Clicked() {
+				answer("")
+			}
+			return
+		}
 		rank := func(o acp.Option) int {
 			switch o.Kind {
 			case "allow_once":

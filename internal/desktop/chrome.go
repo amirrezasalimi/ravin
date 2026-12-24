@@ -295,6 +295,7 @@ func (a *app) bar(c *ui.Context) {
 			"tabs":       func(widget) { a.tabStrip(c) },
 			"extensions": func(widget) { a.panel(c, "header") },
 			"actions":    func(widget) { a.sessionActions(c) },
+			"providers":  func(widget) { a.providerButton(c) },
 			"files": func(widget) {
 				if action(c, "right", "Toggle panel  ⇧⌘B", false) {
 					a.togglePanel()
