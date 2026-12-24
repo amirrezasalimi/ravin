@@ -53,7 +53,7 @@ func marketGet(ctx context.Context, address string, limit int64) ([]byte, error)
 	return b, err
 }
 
-const registry = "https://registry.modelcontextprotocol.io/v0.1/servers"
+const mcpRegistryURL = "https://registry.modelcontextprotocol.io/v0.1/servers"
 
 var marketSlug = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$`)
 
@@ -131,7 +131,7 @@ func marketPage(ctx context.Context, skills bool, q, cursor string) ([]listing, 
 	if cursor != "" {
 		params.Set("cursor", cursor)
 	}
-	b, err := marketGet(ctx, registry+"?"+params.Encode(), 4<<20)
+	b, err := marketGet(ctx, mcpRegistryURL+"?"+params.Encode(), 4<<20)
 	if err != nil {
 		return nil, "", err
 	}
@@ -160,7 +160,7 @@ func marketPage(ctx context.Context, skills bool, q, cursor string) ([]listing, 
 		if !marketSlug.MatchString(name) {
 			continue
 		}
-		item := listing{name: name, title: s.Name, detail: s.Description, link: registry + "/" + url.PathEscape(s.Name) + "/versions/" + url.PathEscape(s.Version)}
+		item := listing{name: name, title: s.Name, detail: s.Description, link: mcpRegistryURL + "/" + url.PathEscape(s.Name) + "/versions/" + url.PathEscape(s.Version)}
 		for _, r := range s.Remotes {
 			u, e := url.Parse(r.URL)
 			if e == nil && r.Type == "streamable-http" && u.Scheme == "https" && u.Hostname() != "" && u.User == nil && !strings.ContainsAny(r.URL, "{}") && len(r.Headers) == 0 {
