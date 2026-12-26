@@ -73,7 +73,10 @@ type app struct {
 
 // Each harness owns its own tabs and live session state.
 type connection struct {
+	account         *accountDialog
+	pendingReload   map[string]bool
 	extensionCards  map[string]*extensionCard
+	contextLengths  map[string]acp.ContextLengths
 	closedDrafts    map[string]*savedDraft
 	lastDraft       string
 	lastChips       []draftChip
@@ -181,11 +184,19 @@ func (a *app) reload(s *plugins.Runtime, err error) {
 }
 
 func (a *app) receive(e acp.Event) {
+	if u := e.Extension; u != nil && u.Kind == "account" {
+		a.accountUpdate(*u)
+		return
+	}
 	if e.Extension != nil {
 		a.extensionUpdate(e.SessionID, *e.Extension)
 		return
 	}
 	if e.Role == "Notice" {
+		if len(e.Text) > 240 || strings.Count(e.Text, "\n") >= 3 {
+			a.report = newNoticeReport(e.Text)
+			return
+		}
 		a.notice, a.noticeUntil = e.Text, time.Now().Add(6*time.Second)
 		return
 	}
@@ -442,7 +453,7 @@ func (a *app) send() {
 	if len(tab.files.pending) > 0 {
 		return
 	}
-	if run := a.harnessCommand(strings.TrimSpace(a.draft)); run != nil && len(tab.files.active) == 0 {
+	if run := a.harnessCommand(strings.TrimSpace(a.draft)); run != nil && (len(tab.files.active) == 0 || a.accountCommand(a.draft) != nil) {
 		run()
 		return
 	}

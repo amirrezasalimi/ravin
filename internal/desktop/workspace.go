@@ -31,6 +31,7 @@ type chatTab struct {
 	choice                       selection
 	usage                        acp.Usage
 	usageRevision                int
+	usageOpen                    bool
 	pages                        *historyPages
 	layout                       transcriptLayout
 	list                         *ui.ListState
@@ -48,6 +49,7 @@ type chatTab struct {
 type workspace struct {
 	grantDrafts                                map[string][]string
 	notice                                     string
+	report                                     *noticeReport
 	noticeUntil                                time.Time
 	focusPrompt                                bool
 	inMarkdownRenderer                         bool

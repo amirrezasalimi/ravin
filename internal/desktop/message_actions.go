@@ -67,12 +67,12 @@ func (a *app) messageActions(c *ui.Context, i int, m acp.Event, show bool) {
 					}
 				},
 				"regenerate": func(widget) {
-					if (m.Role == "Agent" || retry) && a.editor != nil && a.caps.Load && messageButton(c, "regenerate", "Regenerate response", a.busy) {
+					if (m.Role == "Agent" || retry) && a.canEditPrompt() && messageButton(c, "regenerate", "Regenerate response", a.busy) {
 						a.regenerate(i)
 					}
 				},
 				"edit": func(widget) {
-					if a.editor != nil && a.caps.Load && mine && messageButton(c, "pen", "Edit message", a.busy) {
+					if a.canEditPrompt() && mine && messageButton(c, "pen", "Edit message", a.busy) {
 						a.branchAt(i, true)
 						c.After(0)
 					}

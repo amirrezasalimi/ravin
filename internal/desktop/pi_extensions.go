@@ -15,7 +15,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"golang.org/x/net/html"
 	"ravin/internal/acp"
@@ -82,7 +81,7 @@ func piPackages(ctx context.Context, q, order, page string, official bool) ([]li
 			continue
 		}
 		var row listing
-		var stats string
+
 		for child := range n.Descendants() {
 			switch attr(child, "class") {
 			case "package_rows_name":
@@ -94,7 +93,7 @@ func piPackages(ctx context.Context, q, order, page string, official bool) ([]li
 			case "package_bits_downloads":
 				digits, _, _ := strings.Cut(attr(child, "title"), " ")
 				if count, e := strconv.Atoi(strings.ReplaceAll(digits, ",", "")); e == nil {
-					stats = compactCount(count) + " downloads/mo · "
+					row.downloads = &count
 				}
 			case "package_rows_description":
 				for text := range child.Descendants() {
@@ -104,7 +103,7 @@ func piPackages(ctx context.Context, q, order, page string, official bool) ([]li
 				}
 			}
 		}
-		row.detail = stats + row.detail
+
 		if row.title != "" {
 			rows = append(rows, row)
 		}
@@ -195,7 +194,7 @@ func parseAwesome(data []byte) ([]extension, error) {
 		desc := strings.ReplaceAll(strings.Join(fields[:len(fields)-2], " | "), `\|`, "|")
 		item := extension{listing: listing{title: name, link: link}, keywords: strings.ToLower(name + " " + desc + " " + link)}
 		raw := strings.TrimSpace(fields[len(fields)-2])
-		stats := ""
+
 		switch {
 		case strings.HasSuffix(raw, "/mo"):
 			item.metric = "Downloads"
@@ -212,13 +211,14 @@ func parseAwesome(data []byte) ([]extension, error) {
 			}
 			if value, err := strconv.ParseFloat(strings.TrimRight(number, "km"), 64); err == nil {
 				item.count = int(value*float64(scale) + 0.5)
-				stats = compactCount(item.count) + " stars · "
 				if item.metric == "Downloads" {
-					stats = compactCount(item.count) + " downloads/mo · "
+					item.downloads = &item.count
+				} else {
+					item.stars = &item.count
 				}
 			}
 		}
-		item.detail = stats + u.Hostname() + " · " + desc
+		item.detail = u.Hostname() + " · " + desc
 		entries = append(entries, item)
 	}
 	if len(entries) == 0 {
@@ -315,7 +315,8 @@ func (a *app) installExtension(source string, install func(context.Context, stri
 			}
 			d.installed[source] = true
 			a.scanExtensions()
-			d.notice = "Installed. Start a new Pi session to load this extension."
+			a.resourcesChanged("pi-bolt", "", false)
+			d.notice = "Installed globally for Pi and Pi-Bolt."
 		})
 	}()
 }
@@ -381,7 +382,7 @@ func (a *app) uninstallButton(c *ui.Context, source string) {
 				ui.Text(c, "Uninstalling…").TextColor(muted)
 				return
 			}
-			ui.Text(c, "Removes this global package from Pi and Pi-Bolt. Start a new session for changes to take effect.").FillWidth().FontSize(12).TextColor(muted)
+			ui.Text(c, "Removes this global package from Pi and Pi-Bolt.").FillWidth().FontSize(12).TextColor(muted)
 			if d.removeError != "" {
 				ui.Scroll(c.Key("error")).FillWidth().MaxHeight(100).Children(func() { ui.Text(c, d.removeError).FillWidth().TextColor(danger).Selectable() })
 			}
@@ -405,6 +406,7 @@ func (a *app) uninstallButton(c *ui.Context, source string) {
 							}
 							d.removeOpen = false
 							delete(d.installed, source)
+							a.resourcesChanged("pi-bolt", "", false)
 							if d.result == source {
 								d.result, d.failure, d.notice = "", "", ""
 							}
@@ -421,9 +423,7 @@ func (a *app) installedExtensions(c *ui.Context) {
 	d := &a.piDirectory
 	ui.Row(c).FillWidth().Padding(0, 16, 12, 16).Gap(8).Children(func() {
 		ui.TextInput(c.Key("local-search"), &d.localQuery).Placeholder("Find a package, command or feature").Grow(1).MinWidth(0).Height(30)
-		if flat(c.Key("scan"), "Refresh").Disabled(d.scanning || d.installing != "").Clicked() {
-			a.scanExtensions()
-		}
+
 	})
 	if d.scanning {
 		ui.Text(c, "Checking installed extensions…").Padding(16).TextColor(muted)
@@ -485,13 +485,13 @@ func (a *app) extensionSettings(c *ui.Context) {
 	if d.installed == nil && !d.scanning {
 		a.scanExtensions()
 	}
-	ui.Row(c.Key("views")).FillWidth().Padding(14, 16).Gap(6).Children(func() {
-		for i, label := range []string{"Marketplace", "Installed"} {
+	ui.Row(c.Key("views")).FillWidth().Padding(14, 16, 12, 16).AlignItems(ui.Center).Gap(5).Children(func() {
+		for i, label := range []string{"Installed", "Marketplace"} {
 			b := flat(c.Key(label), label)
-			if d.showLocal == (i == 1) {
+			if d.showLocal == (i == 0) {
 				b.Background(wash).TextColor(c.Theme().Accent).Bold()
 			} else if b.Clicked() {
-				d.showLocal = i == 1
+				d.showLocal = i == 0
 				d.pending = ""
 				d.open, d.removeOpen = false, false
 				if d.showLocal {
@@ -499,6 +499,26 @@ func (a *app) extensionSettings(c *ui.Context) {
 				}
 			}
 		}
+		ui.Row(c).Grow(1)
+		if !d.showLocal && d.results != nil {
+			orders := []string{"Downloads", "Updated", "Name"}
+			if d.source == "Awesome Pi" {
+				orders = []string{"All", "Downloads", "Stars"}
+			}
+			order := orders[resourceSelect(c.Key("order"), "Sort or filter extensions", orders, slices.Index(orders, d.order), 124)]
+			if order != d.order {
+				d.order = order
+				a.loadExtensions(false, false)
+			}
+		}
+		if action(c, "refresh", "Refresh extensions", d.scanning || d.installing != "" || (!d.showLocal && (d.results == nil || d.results.busy))) {
+			if d.showLocal {
+				a.scanExtensions()
+			} else {
+				a.loadExtensions(false, true)
+			}
+		}
+
 	})
 	if d.showLocal {
 		a.installedExtensions(c.Key("local"))
@@ -510,51 +530,24 @@ func (a *app) extensionSettings(c *ui.Context) {
 	} else if d.source == "Awesome Pi" && !d.results.busy && d.results.problem == "" && !time.Now().Before(d.expires) {
 		a.loadExtensions(false, false)
 	}
-	ui.Column(c.Key("extension-filters")).FillWidth().Padding(16).Gap(12).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-			glyph(c, a.lua.Adapters["pi-bolt"].Icon).Size(16, 16)
-			ui.Text(c, "Pi / Pi-Bolt").Bold()
-		})
-		options := func(key string, current *string, labels ...string) {
-			ui.Row(c.Key(key)).Gap(4).Children(func() {
-				for _, label := range labels {
-					b := flat(c.Key(label), label)
-					if *current == label {
-						b.Background(wash).TextColor(c.Theme().Accent).Bold()
-					} else if b.Clicked() {
-						*current = label
-						if key == "source" {
-							d.order = "Downloads"
-							if label == "Awesome Pi" {
-								d.order = "All"
-							}
-						}
-						a.loadExtensions(false, false)
-					}
-				}
-			})
-		}
-		options("source", &d.source, "Pi.dev", "Official only", "Awesome Pi")
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			field := ui.TextInput(c.Key("query"), &d.filter).Placeholder("Search extensions").Grow(1).MinWidth(0).Height(30)
-			if chip(c.Key("search"), "Search").Clicked() || field.Submitted() {
-				a.loadExtensions(false, false)
+	ui.Row(c.Key("extension-filters")).FillWidth().Padding(0, 16, 16, 16).Border(0, edge).BorderWidth(0, 0, 1, 0).Gap(10).AlignItems(ui.Center).Children(func() {
+		sources := []string{"Pi.dev", "Official only", "Awesome Pi"}
+		source := sources[resourceSelect(c.Key("source"), "Extension source", sources, slices.Index(sources, d.source), 140)]
+		if source != d.source {
+			d.source, d.order = source, "Downloads"
+			if source == "Awesome Pi" {
+				d.order = "All"
 			}
-			if flat(c.Key("refresh"), "Refresh").Disabled(d.results.busy).Clicked() {
-				a.loadExtensions(false, true)
-			}
-		})
-		if d.source == "Awesome Pi" {
-			options("order", &d.order, "All", "Downloads", "Stars")
-		} else {
-			options("order", &d.order, "Downloads", "Updated", "Name")
+			a.loadExtensions(false, false)
 		}
-		message := "Pi-Bolt installs globally for Pi and Pi-Bolt. Only install trusted packages."
-		if locked && d.installing == "" {
-			message = "Wait for active chats to finish before installing."
+		field := ui.TextInput(c.Key("query"), &d.filter).Placeholder("Search extensions").Grow(1).MinWidth(0).Height(30)
+		if chip(c.Key("search"), "Search").Clicked() || field.Submitted() {
+			a.loadExtensions(false, false)
 		}
-		ui.Text(c, message).FillWidth().FontSize(12).TextColor(muted)
 	})
+	if locked && d.installing == "" {
+		ui.Text(c, "Wait for active chats to finish before installing.").FillWidth().Padding(10, 16, 0, 16).FontSize(12).TextColor(muted)
+	}
 	cat := d.results
 	if cat.busy {
 		ui.Text(c, "Loading extensions…").Padding(16).TextColor(muted)
@@ -565,10 +558,7 @@ func (a *app) extensionSettings(c *ui.Context) {
 	}
 	cat.results(c.Key("extensions"), func() { a.loadExtensions(true, false) }, func(row *ui.Context, item listing) {
 		source := acp.PiExtensionSource(item.link)
-		setting(row, item.title, item.detail, func() {
-			if flat(row.Key("source"), "Source ↗").Clicked() {
-				go mygo.Shell.OpenExternal(item.link)
-			}
+		item.render(row, func() {
 			if source == "" || install == nil {
 				return
 			}

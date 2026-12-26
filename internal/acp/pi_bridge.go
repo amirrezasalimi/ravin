@@ -2,12 +2,16 @@ package acp
 
 import (
 	"bytes"
+	"crypto/rand"
+	"crypto/sha256"
 	_ "embed"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
 )
@@ -16,9 +20,23 @@ import (
 var piBridge []byte
 
 type ExtensionUpdate struct {
+	Lengths                         ContextLengths
+	Account                         *AccountEvent
 	Servers                         *ServerPanel
 	Session, Kind, Key, Text, Token string
 	Styled                          string `json:"-"`
+}
+
+type ContextLengths struct{ System, Schemas, CacheRead, CacheInput int64 }
+
+type AccountEvent struct {
+	Options                   []struct{ ID, Label string }
+	State, URL, Code, Message string
+	Providers                 []AccountProvider
+}
+type AccountProvider struct {
+	ID, Name             string
+	OAuth, APIKey, Saved bool
 }
 
 type ServerPanel struct {
@@ -32,9 +50,38 @@ type ServerRow struct {
 	Count, DirectCount                 int
 }
 
+func (a *acp) finishRewind(u ExtensionUpdate) {
+	if ch, ok := a.rewinds.LoadAndDelete(u.Session + ":" + u.Token); ok {
+		ch.(chan string) <- u.Key
+	}
+}
+
+// Match on the active branch without copying the prompt into bridge events.
+func (a *acp) RewindPrompt(id, text string, skip int) error {
+	token := "rewind:" + rand.Text()
+	key := id + ":" + token
+	ch := make(chan string, 1)
+	a.rewinds.Store(key, ch)
+	defer a.rewinds.Delete(key)
+	if !a.ExtensionInput(id, token, fmt.Sprintf("%d:%x", skip, sha256.Sum256([]byte(text)))) {
+		return fmt.Errorf("Pi session is unavailable")
+	}
+	select {
+	case status := <-ch:
+		if status == "ok" {
+			return nil
+		}
+		return fmt.Errorf("Pi couldn't rewind this prompt. Refresh the chat and try a text-only message.")
+	case <-a.done:
+		return fmt.Errorf("Pi disconnected during rewind")
+	case <-time.After(15 * time.Second):
+		return fmt.Errorf("Pi didn't confirm the rewind. Refresh before sending.")
+	}
+}
+
 // Input uses a separate inherited pipe, never an ACP prompt or shell command.
 func (a *acp) ExtensionInput(id, token, key string) bool {
-	if a.piKeys == nil || id == "" || token == "" || len(key) > 256 {
+	if a.piKeys == nil || id == "" || token == "" || len(key) > 16384 || len(key) > 256 && !strings.HasPrefix(token, "account:") {
 		return false
 	}
 	select {
@@ -74,7 +121,7 @@ func (p *piOutput) Write(data []byte) (int, error) {
 			continue
 		}
 		switch u.Kind {
-		case "reset", "status", "widget", "draft", "footer", "custom", "keys":
+		case "reset", "status", "widget", "draft", "footer", "custom", "keys", "account", "rewind", "context":
 		default:
 			continue
 		}

@@ -27,7 +27,15 @@ func (a *connection) extensionUpdate(id string, u acp.ExtensionUpdate) {
 		return
 	}
 	if u.Kind == "reset" {
+		delete(a.contextLengths, id)
 		delete(a.extensionCards, id)
+		return
+	}
+	if u.Kind == "context" {
+		if a.contextLengths == nil {
+			a.contextLengths = make(map[string]acp.ContextLengths)
+		}
+		a.contextLengths[id] = u.Lengths
 		return
 	}
 	if a.extensionCards == nil {

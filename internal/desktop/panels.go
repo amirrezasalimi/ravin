@@ -160,7 +160,7 @@ func (a *app) snapshot(s *plugins.Runtime, width float32) ([]byte, error) {
 		"options": props{"terminalTheme": terminalTheme, "queue": a.queueMode(), "voice": a.opts.Voice, "compact": a.opts.Compact, "escape": a.opts.Escape, "cmdEnter": a.opts.CmdEnter,
 			"light": a.opts.Light, "sky": a.opts.Sky, "frosted": a.opts.Frosted, "opacity": a.opts.Opacity},
 		"theme": a.activeTheme(), "light": a.opts.Light, "width": width, "files": a.files,
-		"selectors": selectors, "usage": props{"reported": u.Reported, "estimated": u.Estimated, "used": u.Used, "size": u.Size, "cost": u.Cost},
+		"selectors": selectors, "usage": props{"reported": u.Reported, "estimated": u.Estimated, "used": u.Used, "size": u.Size, "cost": u.Cost, "cacheRead": u.CacheRead, "cacheInput": u.CacheInput},
 		"capabilities": a.acpCapabilities(),
 	})
 }
@@ -255,7 +255,7 @@ func (w widget) validate(native parts, seen map[string]bool) error {
 		if w.Lo >= w.Hi {
 			return fmt.Errorf("invalid slider range")
 		}
-	case "group", "row", "column", "scroll", "setting", "text", "heading", "markdown", "button", "iconButton", "toggle", "input", "spacer", "divider", "icon", "progress", "select", "tree", "item", "dialog", "popover", "image":
+	case "group", "row", "column", "scroll", "setting", "text", "heading", "markdown", "button", "iconButton", "toggle", "input", "spacer", "divider", "icon", "progress", "capacity", "select", "tree", "item", "dialog", "popover", "image":
 	default:
 		return fmt.Errorf("unknown widget %q", w.Kind)
 	}
@@ -481,6 +481,8 @@ func (a *app) drawControl(c *ui.Context, w widget, native parts, path string) {
 		ui.Divider(c)
 	case "spacer":
 		ui.Row(c).Grow(1)
+	case "capacity":
+		a.capacityGrid(c)
 	case "progress":
 		if w.Count > 0 {
 			n := min(w.Count, 128)

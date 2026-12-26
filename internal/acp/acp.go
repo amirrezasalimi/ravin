@@ -29,6 +29,7 @@ type MCPServer struct {
 	Env     []EnvVar `json:"env"`
 }
 type acp struct {
+	rewinds sync.Map
 	piKeys  chan []string
 	cleanup func()
 	servers []MCPServer
@@ -64,10 +65,17 @@ func (spec Provider) Connect(ctx context.Context, cwd string, emit func(Event)) 
 	if err != nil {
 		return nil, err
 	}
+	a := &acp{cmd: cmd, input: in, output: bufio.NewScanner(out), emit: emit}
 	var cleanup func()
 	var keyWriter *os.File
 	if spec.piUI {
-		cleanup, err = attachPiBridge(cmd, emit)
+		cleanup, err = attachPiBridge(cmd, func(e Event) {
+			if u := e.Extension; u != nil && u.Kind == "rewind" {
+				a.finishRewind(*u)
+				return
+			}
+			emit(e)
+		})
 		if err != nil {
 			return nil, err
 		}
@@ -89,7 +97,7 @@ func (spec Provider) Connect(ctx context.Context, cwd string, emit func(Event)) 
 		}
 		return nil, err
 	}
-	a := &acp{cmd: cmd, input: in, output: bufio.NewScanner(out), emit: emit, cleanup: cleanup}
+	a.cleanup = cleanup
 	a.servers = append([]MCPServer{}, spec.MCPServers...)
 	a.output.Buffer(nil, 32<<20)
 	a.pending = make(map[string]*pendingCall)
@@ -252,6 +260,21 @@ func (a *acp) Prompt(id, text string, files []Attachment) (Generation, error) {
 	default:
 		return Generation{}, fmt.Errorf("turn stopped: %s", result.StopReason)
 	}
+}
+
+// ReloadSession keeps command output out of the transcript. Selector and
+// command updates still travel through the normal session update channel.
+func (a *acp) ReloadSession(id, command string) error {
+	var result struct{ StopReason string }
+	err := a.request("session/prompt", object{"sessionId": id, "prompt": []object{{"type": "text", "text": "/" + command}}}, &result, func(e Event) {
+		if e.Role != "Agent" && e.Role != "You" {
+			a.emit(e)
+		}
+	})
+	if err == nil && result.StopReason != "end_turn" && result.StopReason != "" {
+		return fmt.Errorf("Reload stopped: %s", result.StopReason)
+	}
+	return err
 }
 
 func (a *acp) Cancel(id string) error {

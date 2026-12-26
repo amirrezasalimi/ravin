@@ -120,7 +120,52 @@ func (a *app) connect(key string) {
 	})
 }
 
-func (a *app) reloadHarness() {
+func (a *app) resourcesChanged(key, dir string, project bool) {
+	conn := a.connections[key]
+	if conn == nil || conn.h == nil {
+		return
+	}
+	if conn.pendingReload == nil {
+		conn.pendingReload = map[string]bool{}
+	}
+	for _, t := range conn.tabs {
+		if t.kind == "" && (!project || t.dir == dir) {
+			conn.pendingReload[t.id] = true
+		}
+	}
+}
+
+func (a *app) reloadWhenIdle() {
+	if !a.pendingReload[a.sid] || a.h == nil || a.busy || a.turn != nil || len(a.activeTurns) != 0 || a.resuming != nil || a.loading != nil || len(a.permissions) > 0 || a.presentation.Queue.Editing || a.tabs[a.current].cold {
+		return
+	}
+	spec := acp.Providers[a.key]
+	id := a.sid
+	if spec.Reload != nil {
+		for _, tab := range a.tabs {
+			if tab.dir == a.cwd {
+				delete(a.pendingReload, tab.id)
+			}
+		}
+		delete(a.pendingReload, id)
+		a.runHarnessReload(false)
+		return
+	}
+	delete(a.pendingReload, id)
+	if id == "" || spec.ReloadCommand == "" {
+		return
+	}
+	h, ok := a.h.(interface{ ReloadSession(string, string) error })
+	if !ok || !slices.ContainsFunc(a.commands[id], func(cmd acp.Command) bool { return cmd.Name == spec.ReloadCommand }) {
+		a.notice, a.noticeUntil = "Settings saved. Start a new session to apply changes.", time.Now().Add(5*time.Second)
+		return
+	}
+	a.taskThen(func() error { return h.ReloadSession(id, spec.ReloadCommand) }, func() { a.notice, a.noticeUntil = a.name+" configuration reloaded", time.Now().Add(3*time.Second) })
+}
+
+func (a *app) reloadHarness() { a.runHarnessReload(true) }
+
+func (a *app) runHarnessReload(manual bool) {
 	conn, dir, id := a.connection, a.cwd, a.sid
 	spec := acp.Providers[conn.key]
 	if spec.Reload == nil || conn.h == nil || a.busy || len(a.activeTurns) != 0 || a.resuming != nil || a.loading != nil || len(a.permissions) > 0 || a.presentation.Queue.Editing {
@@ -128,8 +173,10 @@ func (a *app) reloadHarness() {
 		return
 	}
 	want := a.tabs[a.current].choice
-	a.draft = ""
-	a.focusPrompt = true
+	if manual {
+		a.draft = ""
+		a.focusPrompt = true
+	}
 	a.taskThen(func() error {
 		return spec.Reload(a.ctx, dir)
 	}, func() {

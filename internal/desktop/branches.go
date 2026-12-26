@@ -208,10 +208,14 @@ func (a *app) regenerate(i int) {
 	}, func() { a.replacePrompt(prompt, 0, prompt.Text) })
 }
 
+func (a *app) canEditPrompt() bool {
+	return a.caps.Load && (a.editor != nil || acp.Providers[a.key].TreeRewind)
+}
+
 func (a *app) laterMatches(i int) int {
 	m := a.messages[i]
 	skip := 0
-	if m.MessageID == "" {
+	if m.MessageID == "" || acp.Providers[a.key].TreeRewind {
 		for _, later := range a.messages[i+1:] {
 			if later.Role == m.Role && later.Text == m.Text {
 				skip++
@@ -257,6 +261,40 @@ func (a *app) replacePrompt(m acp.Event, skip int, text string) {
 		}
 	}
 	conn, id, dir, editor := a.connection, a.sid, a.cwd, a.editor
+	if acp.Providers[a.key].TreeRewind {
+		h, ok := a.h.(interface {
+			RewindPrompt(string, string, int) error
+		})
+		if !ok || a.activeTurns[id] != nil {
+			return
+		}
+		remaining := skip
+		for i := len(a.messages) - 1; i >= 0; i-- {
+			if a.messages[i].Role != "You" || a.messages[i].Text != m.Text {
+				continue
+			}
+			if remaining > 0 {
+				remaining--
+				continue
+			}
+			prefix := a.messages[:i:i]
+			a.cancelLatest()
+			a.taskThen(func() error { return h.RewindPrompt(id, m.Text, skip) }, func() {
+				if conn != a.connection || a.sid != id {
+					return
+				}
+				a.selectSession(id, nil)
+				a.messages = prefix
+				t := &a.tabs[a.current]
+				t.usageRevision++
+				t.usage = acp.Usage{}
+				a.sendPrompt(text)
+			})
+			return
+		}
+		a.problem = "Prompt no longer available. Refresh the chat."
+		return
+	}
 	history := acp.Providers[a.key].History
 	paged := a.caps.Resume && history != nil
 	want := a.liveSelection(id)

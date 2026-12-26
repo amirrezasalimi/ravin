@@ -9,6 +9,8 @@ import (
 )
 
 type Provider struct {
+	AccountCommands  bool
+	TreeRewind       bool
 	piUI             bool
 	Extensions       func(context.Context) ([]LocalExtension, error)
 	InstallExtension func(context.Context, string, string) error
@@ -27,6 +29,7 @@ type Provider struct {
 	canSteer         func(context.Context, string) bool
 	Steer            func(ctx context.Context, dir, sessionID, text string) (messageID string, err error)
 	Reload           func(context.Context, string) error
+	ReloadCommand    string
 	Manage           func(context.Context, string, string, string, string) ([]Session, error)
 	MCPServers       []MCPServer
 	Name, command    string
@@ -75,10 +78,13 @@ func Register(runtime *plugins.Runtime) error {
 		p := scriptedProvider(key, pkg.command, spec)
 		p.Package = pkg
 		if key == "pi-bolt" {
+			p.ReloadCommand = "reload"
 			p.InstallExtension = pkg.installPiExtension
 			p.RemoveExtension = pkg.removePiExtension
 			p.Extensions = pkg.piExtensions
 			p.piUI = true
+			p.AccountCommands = true
+			p.TreeRewind = true
 		}
 		p.Resources = resourceConfigs[key]
 		if key == Default && p.Compact != nil {
@@ -101,12 +107,13 @@ type Generation struct {
 	Turn         bool  `json:"turn,omitempty"`
 }
 type Usage struct {
-	Cost       *Cost
-	Generation *Generation
-	Used, Size int64
-	Model      string
-	Reported   bool
-	Estimated  bool
+	CacheRead, CacheInput int64
+	Cost                  *Cost
+	Generation            *Generation
+	Used, Size            int64
+	Model                 string
+	Reported              bool
+	Estimated             bool
 }
 type Cost struct {
 	Amount   float64

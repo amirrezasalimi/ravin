@@ -336,16 +336,32 @@ local function compactUsage(m)
   if n==0 then n=math.ceil(#(m.summary or '')/4) end
   return {used=n,reported=n>0,estimated=true}
 end
+-- Weight by input tokens, not by the number of replies. Never treat an
+-- absent cache counter as a reported miss.
+local function recentCache(usage,messages)
+  if not usage then return end
+  local hits,total=0,0
+  for i=1,math.min(12,#messages) do
+    local m=messages[i]
+    local t=m.type=='assistant' and m.tokens
+    if t and t.cache and t.cache.read and t.input then
+      hits=hits+t.cache.read
+      total=total+t.input+t.cache.read+(t.cache.write or 0)
+    end
+  end
+  usage.cacheRead,usage.cacheInput=hits,total
+  return usage
+end
 function operations.usage(req,run,json)
   local base=session(req.id)..'/message?'
   local messages=get(run,json,base..'order=desc&limit=12')
   local seenAssistant=false
   for _,m in ipairs(messages) do
-    if m.type=='compaction' and m.status=='completed' then return compactUsage(m) end
+    if m.type=='compaction' and m.status=='completed' then return recentCache(compactUsage(m),messages) end
     local u=m.type=='assistant' and generation(m)
     if u then
       if seenAssistant then u.generation=nil end
-      return u
+      return recentCache(u,messages)
     end
     if m.type=='assistant' then seenAssistant=true end
   end
@@ -412,7 +428,7 @@ function operations.history(req,run,json)
       if lastText and current then lastText.generation=current.generation end
     end
   end
-  return {events=events,older=older,usage=usage}
+  return {events=events,older=older,usage=recentCache(usage,messages)}
 end
 
 function operations.turns(req,run,json)

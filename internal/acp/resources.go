@@ -36,7 +36,7 @@ var resourceConfigs = map[string]ResourceConfig{
 			user = filepath.Join(home, user[2:])
 		}
 		return user, filepath.Join(dir, ".pi"), nil
-	}, Hint: "Pi-Bolt uses trusted projects only. Start a new session after changes. Use /mcp in Pi-Bolt to sign in."},
+	}, Hint: "Pi-Bolt uses trusted projects only. Use /mcp in Pi-Bolt to sign in."},
 }
 
 type Resource struct {

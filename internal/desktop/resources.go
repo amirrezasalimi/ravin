@@ -27,7 +27,8 @@ func (a *app) loadResources(change func() error) {
 	if s.loading || a.update == nil {
 		return
 	}
-	cfg := acp.Providers[s.provider].Resources
+	provider := s.provider
+	cfg := acp.Providers[provider].Resources
 	dir, project, skills := s.dir, s.project, s.section == "Skills"
 	s.loading = true
 	s.problem = ""
@@ -37,12 +38,16 @@ func (a *app) loadResources(change func() error) {
 		if change != nil {
 			err = change()
 		}
+		changed := change != nil && err == nil
 		var list acp.ResourceList
 		if err == nil {
 			list, err = cfg.List(dir, project, skills)
 		}
 		a.update(func() {
 			s.loading = false
+			if changed {
+				a.resourcesChanged(provider, dir, project)
+			}
 			if err != nil {
 				s.problem = err.Error()
 				return
@@ -53,6 +58,19 @@ func (a *app) loadResources(change func() error) {
 			s.body = ""
 		})
 	}()
+}
+
+func boolIndex(v bool) int {
+	if v {
+		return 1
+	}
+	return 0
+}
+
+func resourceSelect(c *ui.Context, label string, options []string, index int, width float32) int {
+	value := options[index]
+	ui.Select(c, &value, options).Label(label).MinWidth(0).Width(width).Height(30).FontSize(12)
+	return slices.Index(options, value)
 }
 
 func (a *app) resourceSettings(c *ui.Context) {
@@ -78,40 +96,29 @@ func (a *app) resourceSettings(c *ui.Context) {
 	list := s.list
 	locked := a.busy || len(a.activeTurns) > 0
 	ui.Row(c).FillWidth().Padding(14, 16, 12, 16).Gap(5).AlignItems(ui.Center).Children(func() {
-		option := func(id, label string, selected bool) bool {
-			b := flat(c.Key(id), label)
-			if selected {
-				b.Background(wash).TextColor(c.Theme().Accent).Bold()
-			}
-			return b.Clicked() && !selected
-		}
-		for _, key := range slices.Sorted(maps.Keys(acp.Providers)) {
-			label := acp.Providers[key].Name
-			b := ui.Row(c.Key(key)).Height(28).PaddingX(7).Gap(6).AlignItems(ui.Center).Radius(7).Focusable().Cursor(ui.CursorPointer).Label(label)
-			color := ink
-			if b.Hovered() || s.provider == key {
-				b.Background(wash)
-			}
-			if s.provider == key {
-				color = c.Theme().Accent
-			}
-			b.Children(func() {
-				glyph(c, a.lua.Adapters[key].Icon).Size(15, 15).TextColor(color)
-				t := ui.Text(c, label).FontSize(12).TextColor(color)
-				if s.provider == key {
-					t.Bold()
+		if !s.adding {
+			for i, label := range []string{"Installed", "Marketplace"} {
+				b := flat(c.Key(label), label)
+				if s.market == (i == 1) {
+					b.Background(wash).TextColor(c.Theme().Accent).Bold()
+				} else if b.Clicked() {
+					s.market = i == 1
+					s.catalog = nil
+					s.pending = ""
+					s.filter = ""
 				}
-			})
-			if b.Clicked() && s.provider != key {
-				selectView(key, s.project)
 			}
 		}
 		ui.Row(c).Grow(1)
-		if option("global", "Global", !s.project) {
-			selectView(s.provider, false)
+		keys := slices.Sorted(maps.Keys(acp.Providers))
+		names := make([]string, len(keys))
+		for i, key := range keys {
+			names[i] = acp.Providers[key].Name
 		}
-		if option("project", "Project", s.project) {
-			selectView(s.provider, true)
+		provider := resourceSelect(c.Key("provider"), "Provider", names, slices.Index(keys, s.provider), 116)
+		scope := resourceSelect(c.Key("scope"), "Scope", []string{"Global", "Project"}, boolIndex(s.project), 96)
+		if keys[provider] != s.provider || (scope == 1) != s.project {
+			selectView(keys[provider], scope == 1)
 		}
 		if action(c, "refresh", "Refresh list", false) {
 			selectView(s.provider, s.project)
@@ -130,35 +137,28 @@ func (a *app) resourceSettings(c *ui.Context) {
 	if list.Skills {
 		noun = "skill"
 	}
-	ui.Column(c).FillWidth().Padding(0, 16, 16, 16).Gap(6).Children(func() {
-		ui.Text(c, list.Target).FillWidth().TextColor(muted).FontSize(12).Selectable()
-		hint := acp.Providers[s.provider].Resources.Hint
-		if list.Skills {
-			hint = "Disabling moves a skill outside the skills folder. Shared skills affect other agents too."
-		}
-		if locked {
-			hint = "Wait for active chats to finish before making changes."
-		}
-		ui.Text(c, hint).FillWidth().TextColor(muted).FontSize(12)
-	})
+	if !s.market || s.adding {
+		ui.Column(c).FillWidth().Padding(0, 16, 16, 16).Gap(6).Children(func() {
+			ui.Text(c, list.Target).FillWidth().TextColor(muted).FontSize(12).Selectable()
+			hint := acp.Providers[s.provider].Resources.Hint
+			if list.Skills {
+				hint = "Disabling moves a skill outside the skills folder. Shared skills affect other agents too."
+			}
+			if locked {
+				hint = "Wait for active chats to finish before making changes."
+			}
+			ui.Text(c, hint).FillWidth().TextColor(muted).FontSize(12)
+		})
+	}
 	if s.adding {
 		a.resourceForm(c, noun, locked)
 		return
 	}
-	ui.Row(c).FillWidth().Padding(0, 16, 12, 16).Gap(6).AlignItems(ui.Center).Children(func() {
-		for i, label := range []string{"Installed", "Marketplace"} {
-			b := flat(c.Key(label), label)
-			if s.market == (i == 1) {
-				b.Background(wash).TextColor(c.Theme().Accent).Bold()
-			} else if b.Clicked() {
-				s.market = i == 1
-				s.catalog = nil
-				s.pending = ""
-				s.filter = ""
-			}
-		}
-	})
+
 	ui.Row(c).FillWidth().Padding(0, 16, 16, 16).Border(0, edge).BorderWidth(0, 0, 1, 0).Gap(10).AlignItems(ui.Center).Children(func() {
+		if s.market {
+			a.marketOptions(c.Key("options"))
+		}
 		field := ui.TextInput(c.Key("filter"), &s.filter).Grow(1).MinWidth(0).Placeholder("Search " + noun + "s").Height(30)
 		if s.market {
 			if chip(c.Key("search"), "Search").Clicked() || field.Submitted() {

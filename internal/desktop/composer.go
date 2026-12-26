@@ -336,6 +336,9 @@ func (a *app) startSession(picker bool) {
 }
 
 func (a *app) harnessCommand(text string) func() {
+	if run := a.accountCommand(text); run != nil {
+		return run
+	}
 	spec := acp.Providers[a.key]
 	switch {
 	case text == "/reload" && spec.Reload != nil:

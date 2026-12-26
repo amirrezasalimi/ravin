@@ -173,6 +173,11 @@ func (a *app) slashItems(standalone bool, add func(completion)) {
 		add(completion{label: label, detail: cmd.Description, icon: "command", text: "/" + cmd.Name})
 	}
 	if standalone {
+		if acp.Providers[a.key].AccountCommands {
+			for _, cmd := range []struct{ name, detail string }{{"/login", "Connect a model provider"}, {"/logout", "Remove a saved provider login"}} {
+				add(completion{label: cmd.name, detail: cmd.detail, icon: "command", run: a.accountCommand(cmd.name)})
+			}
+		}
 		for _, name := range []string{"reload", "compact"} {
 			if run := a.harnessCommand("/" + name); run != nil {
 				detail := "Reload agent resources across projects"

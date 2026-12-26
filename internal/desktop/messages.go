@@ -342,11 +342,11 @@ func (a *app) message(c *ui.Context, i int, m acp.Event, streaming, bubble bool)
 				data["selection"] = selected
 				a.pluginMenu(c, menu, "selection", data)
 			}
+			if a.canEditPrompt() && m.Role == "You" && menu.Item("Edit message").Chosen() {
+				a.branchAt(i, true)
+				c.After(0)
+			}
 			if a.editor != nil && a.caps.Load {
-				if m.Role == "You" && menu.Item("Edit message").Chosen() {
-					a.branchAt(i, true)
-					c.After(0)
-				}
 				if a.caps.Fork && menu.Item("Fork through this message").Chosen() {
 					a.branchAt(i, false)
 				}

@@ -20,6 +20,9 @@ import (
 )
 
 type listing struct {
+	downloads                                 *int
+	skill                                     bool
+	stars                                     *int
 	name, title, detail, link, endpoint, repo string
 	installs                                  int
 }
@@ -105,7 +108,7 @@ func marketPage(ctx context.Context, skills bool, q, cursor string) ([]listing, 
 			if !marketSlug.MatchString(s.SkillID) {
 				continue
 			}
-			item := listing{name: s.SkillID, title: s.SkillID, installs: s.Installs, detail: s.Source + " · " + installLabel(s.Installs)}
+			item := listing{name: s.SkillID, title: s.SkillID, installs: s.Installs, detail: s.Source, skill: true}
 			if !marketSlug.MatchString(owner) {
 				continue
 			}
@@ -253,7 +256,7 @@ func popularServers(ctx context.Context, q, cursor string) ([]listing, string, e
 	}
 	var rows []listing
 	for _, r := range data.Items {
-		rows = append(rows, listing{title: r.FullName, detail: fmt.Sprintf("%d stars · %s", r.Stars, r.Description), link: "https://github.com/" + r.FullName})
+		rows = append(rows, listing{title: r.FullName, stars: &r.Stars, detail: r.Description, link: "https://github.com/" + r.FullName})
 	}
 	next := ""
 	if page*30 < min(data.Total, 1000) && len(rows) > 0 {
@@ -341,37 +344,66 @@ func (a *app) reviewSkill(item listing) {
 	}()
 }
 
+func (item listing) render(c *ui.Context, actions func()) {
+	ui.Row(c).FillWidth().MinHeight(61).Padding(12, 16).Gap(12).AlignItems(ui.Center).Border(0, edge).BorderWidth(0, 0, 1, 0).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
+			ui.Text(c, item.title).FillWidth().TextColor(ink).FontSize(13).Bold().MaxLines(1).Ellipsis("…").Tooltip(item.title)
+			if item.detail != "" {
+				ui.Text(c, item.detail).FillWidth().TextColor(muted).FontSize(12).MaxLines(2).Ellipsis("…").Tooltip(item.detail)
+			}
+		})
+		ui.Column(c).Width(84).Shrink(0).AlignItems(ui.Center).Children(func() {
+			if item.stars != nil {
+				gold := ui.Hex("#895700")
+				if c.Theme().Dark {
+					gold = ui.Hex("#F5C451")
+				}
+				ui.Text(c, "★ "+compactCount(*item.stars)).Shrink(0).FontSize(12).FontWeight(600).TextColor(gold).Tooltip(fmt.Sprintf("%d GitHub stars", *item.stars))
+			}
+			if item.skill {
+				ui.Text(c, installLabel(item.installs)).FontSize(11).TextColor(muted).Tooltip(fmt.Sprintf("%d installs", item.installs))
+			} else if item.downloads != nil {
+				ui.Text(c, "↓ "+compactCount(*item.downloads)+"/mo").FontSize(11).TextColor(muted).Tooltip(fmt.Sprintf("%d monthly downloads", *item.downloads))
+			}
+			if flat(c.Key("source"), "Source ↗").Clicked() {
+				go mygo.Shell.OpenExternal(item.link)
+			}
+		})
+		actions()
+	})
+}
+
+func (a *app) marketOptions(c *ui.Context) {
+	s := &a.resources
+	labels := []string{"Registry", "GitHub stars"}
+	if s.list.Skills {
+		labels = []string{"Default", "Most installed"}
+	}
+	popular := resourceSelect(c, "Marketplace source or order", labels, boolIndex(s.popular), 140) == 1
+	if popular != s.popular {
+		s.popular = popular
+		a.searchMarket(false)
+	}
+}
+
 func (a *app) marketplace(c *ui.Context, locked bool) {
 	s := &a.resources
 	if s.catalog == nil {
 		a.searchMarket(false)
 	}
-	labels := []string{"Registry", "GitHub stars"}
-	if s.list.Skills {
-		labels = []string{"Default", "Most installed"}
-	}
-	ui.Row(c).FillWidth().Padding(10, 16, 0, 16).Gap(5).Children(func() {
-		for i, label := range labels {
-			b := flat(c.Key(label), label)
-			if s.popular == (i == 1) {
-				b.Background(wash).TextColor(c.Theme().Accent).Bold()
-			} else if b.Clicked() {
-				s.popular = i == 1
-				a.searchMarket(false)
-			}
-		}
-	})
 	cat := s.catalog
-	heading := "Official MCP Registry · Review HTTPS endpoints before connecting."
+	heading := "Review HTTPS endpoints before connecting."
 	if s.list.Skills {
-		heading = "skills.sh · Imports SKILL.md only, without scripts or supporting files."
-		if cat.query != "" {
-			heading = "skills.sh · Up to 200 matches · Imports SKILL.md only."
-		}
+		heading = "Only SKILL.md is imported from skills.sh."
 	} else if s.popular {
-		heading = "GitHub · MCP repositories by stars, not installs. Open source for setup."
+		heading = ""
 	}
-	ui.Text(c, heading).FillWidth().Padding(14, 16, 4, 16).FontSize(12).TextColor(muted)
+	if locked && heading != "" {
+		heading = "Wait for active chats to finish before making changes."
+	}
+	if heading != "" {
+		ui.Text(c, heading).FillWidth().Padding(10, 16, 0, 16).FontSize(12).TextColor(muted)
+	}
 	if cat.problem != "" {
 		ui.Text(c, cat.problem).FillWidth().Padding(12, 16).TextColor(danger)
 	}
@@ -385,10 +417,7 @@ func (a *app) marketplace(c *ui.Context, locked bool) {
 		installed[r.Name] = true
 	}
 	cat.results(c, func() { a.searchMarket(true) }, func(row *ui.Context, item listing) {
-		setting(row, item.title, item.detail, func() {
-			if flat(row.Key("source"), "Source ↗").Clicked() {
-				go mygo.Shell.OpenExternal(item.link)
-			}
+		item.render(row, func() {
 			if installed[item.name] {
 				ui.Text(row, "Name in use").FontSize(12).TextColor(muted)
 				return
@@ -435,9 +464,6 @@ func (cat *catalog) results(c *ui.Context, more func(), show func(*ui.Context, l
 				}
 			}
 		})
-	}
-	if pages > 1 || pages == 1 && cat.next != "" {
-		pager("top")
 	}
 	for _, item := range cat.items[start:end] {
 		show(c.Key(item.link), item)

@@ -1,5 +1,6 @@
 // Executed only by Pi-Bolt, inside its existing ACP process. No frontend runtime.
 import { createReadStream } from "node:fs";
+import { createHash } from "node:crypto";
 import { createInterface } from "node:readline";
 import * as sdk from "@earendil-works/pi-coding-agent";
 import * as componentsUI from "@earendil-works/pi-tui";
@@ -55,6 +56,31 @@ function serverPanel(view) {
 
 export default function (pi) {
   const sessions = new Map();
+  // Only report aggregate lengths; instructions and schemas stay inside Pi.
+  function reportContext(ctx, prompt) {
+    try {
+      const session = ctx.sessionManager.getSessionId();
+      const active = new Set(pi.getActiveTools());
+      let schemas = 0;
+      for (const tool of pi.getAllTools()) {
+        if (active.has(tool.name) && tool.parameters) {
+          schemas += JSON.stringify({name:tool.name, description:tool.description, parameters:tool.parameters}).length;
+        }
+      }
+      const lengths = {system:(prompt ?? ctx.getSystemPrompt()).length, schemas,cacheRead:0,cacheInput:0};
+      for (const entry of ctx.sessionManager.getBranch().slice(-12)) {
+        const m = entry.message;
+        const u = m?.role === "assistant" && m.usage;
+        if (typeof u?.cacheRead !== "number" || typeof u.input !== "number") continue;
+        lengths.cacheRead += u.cacheRead;
+        lengths.cacheInput += u.input + u.cacheRead + (u.cacheWrite ?? 0);
+      }
+      process.stderr.write("\nRAVIN_PI_UI " + JSON.stringify({session,kind:"context",lengths}) + "\n");
+    } catch { /* Older runtimes may only provide ACP usage. */ }
+  }
+  pi.on("before_agent_start", (event, ctx) => reportContext(ctx, event.systemPrompt));
+  pi.on("agent_end", (_,ctx) => reportContext(ctx));
+  pi.on("session_tree", (_,ctx) => reportContext(ctx));
   pi.on("session_start", (_, ctx) => {
     const session = ctx.sessionManager.getSessionId();
     const ui = ctx.ui;
@@ -223,7 +249,84 @@ export default function (pi) {
         emit("status", key, String(error));
       } finally { pending.delete(key); }
     }
+    // Use the live registry so extension-provided login methods work too.
+    // Only presentation data goes back to Ravin, never returned credentials.
+    let auth;
+    async function account(token, input) {
+      const {action, id, value} = input;
+      const runtime = ctx.modelRegistry.runtime;
+      const send = (state, fields = {}) => {
+        if (auth?.token === token) process.stderr.write("\nRAVIN_PI_UI " + JSON.stringify({session, token, kind:"account", account:{state,...fields}}) + "\n");
+      };
+      if (action === "list") {
+        auth?.controller.abort();
+        auth = {token, controller:new AbortController()};
+        const stored = new Set((await runtime.listCredentials()).map(x => x.providerId));
+        const providers = runtime.getProviders().map(p => ({id:p.id, name:p.name,
+          oauth:!!p.auth?.oauth?.login, apiKey:!!p.auth?.apiKey?.login, saved:stored.has(p.id)}))
+          .filter(p => p.oauth || p.apiKey || p.saved).sort((a,b)=>a.id.localeCompare(b.id));
+        send("list", {providers});
+        return;
+      }
+      if (!auth || auth.token !== token) return;
+      const flow = auth, signal = flow.controller.signal;
+      if (action === "cancel") { flow.controller.abort(); auth = undefined; return; }
+      if (action === "answer") { flow.answer?.(value); return; }
+      if (flow.started || !runtime.getProvider(id)) return;
+      flow.started = true;
+      if (action === "logout") await runtime.logout(id,{signal});
+      else if (action === "oauth" || action === "apiKey") {
+        await runtime.login(id, action, { signal,
+          notify(event) {
+            if (event.type === "auth_url") send("browser", {url:event.url, message:event.instructions});
+            if (event.type === "device_code") send("browser", {url:event.verificationUri, code:event.userCode});
+          },
+          prompt(request) {
+            signal.throwIfAborted();
+            const options = request.type === "select" ? request.options?.map(({id,label}) => ({id,label})) : undefined;
+            if (request.type === "select" && !options?.length) throw Error("Missing login choices");
+            return new Promise((resolve,reject)=>{
+              flow.answer = answer => {
+                flow.answer = undefined;
+                if (options && !options.some(option => option.id === answer)) return reject(Error("Invalid login choice"));
+                resolve(answer);
+              };
+              signal.addEventListener("abort",()=>reject(signal.reason),{once:true});
+              send(options ? "select" : "prompt", {message:request.message || (options ? "Choose a login method" : "Enter authorization code"), options});
+            });
+          }
+        });
+      } else return;
+      send("done");
+    }
+    async function rewind(key) {
+      const command = runner?.createCommandContext();
+      if (!command?.isIdle() || command.hasPendingMessages()) return false;
+      const [offset, digest] = key.split(":");
+      let skip = Number(offset);
+      for (const entry of [...ctx.sessionManager.getBranch()].reverse()) {
+        if (entry.type !== "message" || entry.message.role !== "user") continue;
+        const content = entry.message.content;
+        const text = typeof content === "string" ? content : content.filter(p => p.type === "text").map(p => p.text).join("\n");
+        if (createHash("sha256").update(text).digest("hex") !== digest || skip-- !== 0) continue;
+        if (Array.isArray(content) && content.some(p => p.type !== "text")) return false;
+        // Pi navigates a user entry to its parent, preserving the old branch.
+        const result = await command.navigateTree(entry.id, {summarize:false});
+        return !result.cancelled && ctx.sessionManager.getLeafId() === entry.parentId;
+      }
+      return false;
+    }
     const route = (token, key) => {
+      if (token.startsWith("rewind:")) {
+        void rewind(key).catch(()=>false).then(ok=>emit("rewind",ok ? "ok" : "error","",token));
+        return;
+      }
+      if (token.startsWith("account:")) {
+        void account(token, JSON.parse(key)).catch(()=>{
+          if (auth?.token === token) emit("account", "error", "", token);
+        });
+        return;
+      }
       const dialog = components.get("custom:Extension dialog");
       if (token === "resize" && /^\d{2,3}$/.test(key)) {
         width = Math.min(160, Math.max(24, Number(key)));
@@ -236,6 +339,7 @@ export default function (pi) {
     };
     globalThis[bus].set(session, route);
     const state = { close() {
+      auth?.controller.abort();
       if (globalThis[bus].get(session) === route) globalThis[bus].delete(session);
       for (const entry of components.values()) entry.done();
       listeners.clear();
@@ -244,6 +348,7 @@ export default function (pi) {
     sessions.set(session, state);
     ui.onTerminalInput = fn => { listeners.add(fn); return () => listeners.delete(fn); };
     emit("reset");
+    reportContext(ctx);
     try {
       if (runner) shortcuts = runner.getShortcuts({});
       for (const [key, shortcut] of shortcuts) {

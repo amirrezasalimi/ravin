@@ -4,9 +4,11 @@ Ravin connects to OpenCode and Pi-Bolt through the Agent Client Protocol (ACP). 
 
 ### Pi-Bolt
 
-Install [Pi-Bolt](https://github.com/opensec-git/Pi-Bolt#install) and configure a model in the terminal with `pi-bolt` and `/login`. For projects with local extensions or settings, review trust in the terminal first. Ravin launches `pi-bolt --acp` without automatically approving projects. Select **Settings → Providers → Pi-Bolt** or start `./build/ravin -agent pi-bolt`.
+Install [Pi-Bolt](https://github.com/opensec-git/Pi-Bolt#install) and select **Settings → Providers → Pi-Bolt**. For projects with local extensions or settings, review trust in Pi-Bolt first. Ravin launches `pi-bolt --acp` without automatically approving projects.
 
-Pi-Bolt owns credentials, sessions, skills and MCP configuration. Open the picker to start a session and discover modes, models and thinking levels. Use `/name` to rename a chat, `/compact` to summarize it or `/reload` to refresh resources when advertised. Hover over context usage for reported cost. History uses ACP replay; forks apply to the whole session. Delete is available when advertised. OpenCode-specific account management, archives, message-level forks and steering are not Pi-Bolt controls.
+In Pi-Bolt chat, type `/login` to search registered providers, including those added by extensions. Choose **Sign in** for browser authorization or **API key** for a masked prompt when offered. Enter credentials only in the dialog, never in chat. `/login kilo` filters the list to Kilo. `/logout` removes a saved login after confirmation, not environment variables or configuration files. Pi manages credentials. Ravin requests a model refresh after changes.
+
+Pi-Bolt owns credentials, sessions, skills and MCP configuration. Open the picker to start a session and discover modes, models and thinking levels. Use `/name` to rename a chat, `/compact` to summarize it or `/reload` to refresh resources when advertised. **Edit message** and **Regenerate response** use Pi’s session tree to continue from before a text prompt. History uses ACP replay; forks apply to the whole session. Delete is available when advertised. OpenCode-specific account management, archives, message-level forks and steering are not Pi-Bolt controls.
 
 ## Tabs
 
@@ -125,6 +127,7 @@ During a reply, submit another message in the same chat to queue it. Expand **Qu
 - **Fork** continues the whole conversation in a new session. **Parent** returns to its source during this app run.
 - **Edit message** opens the prompt in place. **Send** (⌘Enter) continues in the same tab from just before that prompt. **Cancel** (Escape) leaves the original untouched. The composer draft stays separate. **Edit prompt…** in the toolbar also lists older prompts. Editing sends text only.
 - **Regenerate response** resends the preceding text prompt. Both editing and regenerating replace the selected turn and everything after it in the same session. Files stay as they are. Use **Fork** first to keep both versions.
+- Click the **context circle** to see token counts and session cost when reported. Hover over a block to highlight its category or over a category to locate its blocks. Gray is unused. Category counts marked ≈ are estimates based on loaded messages and available agent metadata, not billing data. Pi-Bolt can also report system prompt and tool definition lengths. Unattributed usage appears under **Other context**. Click the circle again to close it.
 - If a turn fails before a reply appears, hover over your latest message to use the same **Regenerate response** button.
 - **Fork through this message** keeps the selected message and everything before it in the same tab. Return to the original with **… → Parent session**. Both actions are available on hover or right-click and require the OpenCode V2 API. Branches share the checkout; files are not rolled back.
 - Lua hooks `config` (`id=value`), `fork` (child ID) and `refresh` (current ID) report successful operations.

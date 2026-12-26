@@ -46,6 +46,7 @@ func (a *app) view(c *ui.Context) {
 		}
 	}()
 	a.initWorkspace()
+	a.reloadWhenIdle()
 	defer a.applyPanelZoom(c)
 	a.preparePanels()
 	set := a.panelSet()
@@ -85,8 +86,14 @@ func (a *app) view(c *ui.Context) {
 			a.sessionDialog(c)
 		}
 		a.updateDialog(c)
+		if a.account != nil {
+			a.accountView(c)
+		}
 		if a.palette {
 			a.surface(c, "commandPalette", nil, func() { a.commandPalette(c) })
+		}
+		if a.report != nil {
+			a.reportPanel(c)
 		}
 		if left := time.Until(a.noticeUntil); left > 0 && a.notice != "" {
 			c.After(left)
